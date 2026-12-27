@@ -9,8 +9,28 @@
       "destination": "/index.html?table=:table"
     },
     {
+      "source": "/table/:table",
+      "destination": "/index.html?table=:table"
+    },
+    {
+      "source": "/t/:table",
+      "destination": "/index.html?table=:table"
+    },
+    {
       "source": "/q/:token",
       "destination": "/index.html"
+    },
+    {
+      "source": "/staff",
+      "destination": "/admin.html"
+    },
+    {
+      "source": "/owner",
+      "destination": "/admin.html"
+    },
+    {
+      "source": "/admin",
+      "destination": "/admin.html"
     }
   ],
   "headers": [
@@ -51,15 +71,6 @@
     },
     {
       "source": "/index.html",
-      "headers": [
-        {
-          "key": "cache-control",
-          "value": "public, max-age=0, must-revalidate"
-        }
-      ]
-    },
-    {
-      "source": "/staff.html",
       "headers": [
         {
           "key": "cache-control",

@@ -6143,9 +6143,19 @@
       var $ = function (s, r) { return (r || document).querySelector(s); };
       var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-      /* ---------- table from QR ---------- */
+      /* ---------- table from route or QR ---------- */
+      // Accepts both /table/04 (path route) and ?table=04 (legacy query),
+      // so QR codes can encode either URL shape.
       var qs = new URLSearchParams(location.search);
-      var table = (qs.get('table') || '04').replace(/\D/g, '') || '04';
+      var pathSegs = location.pathname.split('/').filter(Boolean);
+      var tableFromPath = null;
+      for (var pi = 0; pi < pathSegs.length - 1; pi++) {
+        if (pathSegs[pi] === 'table' || pathSegs[pi] === 't') {
+          tableFromPath = pathSegs[pi + 1];
+          break;
+        }
+      }
+      var table = (qs.get('table') || tableFromPath || '04').replace(/\D/g, '') || '04';
       table = (table.length === 1 ? '0' : '') + table;
       var CART_KEY = 'omni.cart.' + table;
       var SESSION_KEY = 'omni.session.orders.' + table;
@@ -6289,6 +6299,21 @@
 
       /* ---------- header / hero ---------- */
       function renderChrome() {
+        // Canonicalise the URL to /table/<NN> (path route) so reloads, bookmarks,
+        // and shared links keep the same table. Falls back to keeping the current
+        // URL if replaceState is blocked (sandboxed iframes).
+        try {
+          var want = location.pathname.indexOf('/table/') === 0
+            ? location.pathname
+            : '/table/' + table;
+          if (location.pathname !== want) {
+            var u = new URL(location.href);
+            u.pathname = want;
+            u.searchParams.delete('table');
+            history.replaceState({}, '', u.pathname + u.search + u.hash);
+          }
+        } catch (e) { /* replaceState blocked */ }
+
         var r = Omni.restaurant();
         $('#brandLogo').innerHTML = logoSVG(42, 'brand-logo__svg');
         $('#brandName').textContent = r.name;
