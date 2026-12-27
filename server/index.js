@@ -224,9 +224,10 @@ async function handle(req, res) {
   }
 
   const patch = path.match(/^\/api\/orders\/([\w-]+)$/);
-  if (patch && req.method === 'PATCH') {
+  if ((patch || path === '/api/orders') && req.method === 'PATCH') {
     const body = await readBody(req);
-    const order = orders.get(patch[1]);
+    const id = patch ? patch[1] : body.id;
+    const order = orders.get(String(id));
     if (!order) return json(res, 404, { error: 'not found' });
     if (!['new', 'preparing', 'ready', 'delivered', 'cancelled'].includes(body.status)) {
       return json(res, 400, { error: 'bad status' });
@@ -234,6 +235,12 @@ async function handle(req, res) {
     order.status = body.status;
     if (body.status === 'delivered') order.deliveredAt = now();
     return json(res, 200, { order });
+  }
+
+  if (path === '/api/auth' && req.method === 'DELETE') {
+    return json(res, 200, { ok: true }, {
+      'set-cookie': 'omni_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'
+    });
   }
 
   if (path === '/api/auth' && req.method === 'POST') {
@@ -277,11 +284,13 @@ async function notify(order) {
   if (!topic) return;                       // no ntfy configured: skip
   const text = order.type === 'bill'
     ? `Table ${order.table} asked for the bill (${order.code}).`
-    : `Table ${order.table} · ${order.items.map(l => `${l.qty}x ${l.name}`).join(', ')} · total Rs ${order.total}`;
-  await fetch(`${process.env.NTFY_URL || 'https://ntfy.sh'}/${topic}`, {
+    : `Table ${order.table} - ${order.items.map(l => `${l.qty}x ${l.name}`).join(', ')} - total Rs ${order.total}`;
+  const title = String(`New order ${order.code} - Table ${order.table}`).replace(/[^\x20-\x7E]/g, '');
+  await fetch(`${(process.env.NTFY_URL || 'https://ntfy.sh').replace(/\/$/, '')}/${encodeURIComponent(topic)}`, {
     method: 'POST',
-    headers: { Title: `New order ${order.code} · Table ${order.table}`, Priority: 'high' },
-    body: text
+    headers: { Title: title, Priority: 'high' },
+    body: text,
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined
   });
 }
 
@@ -292,7 +301,7 @@ async function notify(order) {
 // while developing. In production everything is same-origin on Vercel.
 const CORS = {
   'access-control-allow-origin': process.env.CORS_ORIGIN || '*',
-  'access-control-allow-methods': 'GET,POST,PATCH,OPTIONS',
+  'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
   'access-control-allow-headers': 'content-type, idempotency-key',
   'access-control-max-age': '600'
 };

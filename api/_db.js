@@ -2,11 +2,13 @@
 // The connection string never reaches the browser: this file only runs server-side.
 import { neon } from '@neondatabase/serverless';
 
-export const sql = neon(process.env.DATABASE_URL);
+const DATABASE_URL = process.env.DATABASE_URL;
+export const sql = DATABASE_URL ? neon(DATABASE_URL) : null;
 
 export const RESTAURANT_SLUG = process.env.RESTAURANT_SLUG || 'omni-bistro';
 
 export async function restaurantId() {
+  if (!sql) throw new Error('DATABASE_URL is not configured');
   const rows = await sql`select id from restaurants where slug = ${RESTAURANT_SLUG} limit 1`;
   if (!rows.length) throw new Error('Restaurant not configured');
   return rows[0].id;

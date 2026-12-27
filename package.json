@@ -5,9 +5,10 @@
   "type": "module",
   "description": "Omni.sitee \u2014 QR digital menu, table ordering, staff panel and owner dashboard for restaurants.",
   "scripts": {
-    "build": "python3 build.py",
-    "build:prod": "python3 build.py --prod",
-    "dev": "vercel dev",
+    "build": "node tools/build.mjs --prod",
+    "build:demo": "node tools/build.mjs",
+    "build:prod": "node tools/build.mjs --prod",
+    "dev": "node server/index.js",
     "deploy": "vercel --prod",
     "api": "node server/index.js",
     "test:load": "node tools/loadtest.mjs",

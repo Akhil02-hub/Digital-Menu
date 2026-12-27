@@ -5,22 +5,30 @@ const TOPIC  = process.env.NTFY_TOPIC_KITCHEN;
 const WAITER = process.env.NTFY_TOPIC_WAITERS;
 const TOKEN  = process.env.NTFY_TOKEN;   // optional: self-hosted / protected topics
 
+/** HTTP header values must be ASCII-safe; ntfy bodies stay UTF-8. */
+function asciiHeader(value) {
+  return String(value == null ? '' : value)
+    .replace(/\u00b7/g, '-')
+    .replace(/[^\x20-\x7E]/g, '');
+}
+
 export async function notify({ topic = 'kitchen', title, message, priority = 'default', tags = [] }) {
   const target = topic === 'waiters' ? WAITER : TOPIC;
   if (!target) return { skipped: true, reason: 'topic not configured' };
 
   const headers = {
-    Title: title,                       // ntfy headers must be ASCII-safe
+    Title: asciiHeader(title),
     Priority: priority,
-    Tags: tags.join(',')
+    Tags: asciiHeader(tags.join(','))
   };
   if (TOKEN) headers.Authorization = `Bearer ${TOKEN}`;
 
   try {
-    const r = await fetch(`${BASE.replace(/\/$/, '')}/${target}`, {
+    const r = await fetch(`${BASE.replace(/\/$/, '')}/${encodeURIComponent(target)}`, {
       method: 'POST',
       headers,
-      body: message
+      body: String(message == null ? '' : message),
+      signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined
     });
     return { ok: r.ok, status: r.status };
   } catch (err) {

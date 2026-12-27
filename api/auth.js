@@ -6,6 +6,7 @@
 import bcrypt from 'bcryptjs';
 import { sql, restaurantId, json } from './_db.js';
 import { setSession, clearSession, readSession } from './_auth.js';
+import { parseBody } from './_http.js';
 
 export default async function handler(req, res) {
   try {
@@ -19,14 +20,16 @@ export default async function handler(req, res) {
     }
     if (req.method !== 'POST') return json(res, 405, { error: 'method not allowed' });
 
-    const { role = 'staff', password = '' } = req.body || {};
+    const body = parseBody(req);
+    if (body === null) return json(res, 400, { error: 'bad json' });
+    const { role = 'staff', password = '' } = body;
     const dbRole = role === 'owner' ? 'owner' : 'staff';
     const rid = await restaurantId();
 
     // One row per account; look up by role and compare with bcrypt.
     const rows = await sql`
       select id, password_hash from staff_users
-      where restaurant_id = ${rid} and role = ${dbRole} limit 1`;
+      where restaurant_id = ${rid} and role = ${dbRole} order by id limit 1`;
     const user = rows[0];
 
     // Constant-ish time: always run a hash comparison.

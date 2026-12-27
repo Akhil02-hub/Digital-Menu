@@ -1021,7 +1021,11 @@
 
   function requestBill() {
     var t = billTotals();
-    Omni.requestBill(table);
+    var req;
+    try { req = Omni.requestBill(table); } catch (e) { req = Promise.reject(e); }
+    Promise.resolve(req).catch(function () {
+      toast('Could not reach the waiter — please try again.', 'info');
+    });
     Omni.pushNotification({
       title: 'Bill requested · Table ' + table,
       msg: t.orders.length + ' orders · ' + Omni.money(t.total) + ' payable',
@@ -1150,6 +1154,11 @@
     bindSuccess();
     syncStickyTop();
     setTimeout(syncStickyTop, 300);
+    if (Omni.mode() === 'api') {
+      Omni.refresh(false);
+      Omni.flushPending();
+      setInterval(function () { Omni.refresh(false); }, 60000);
+    }
 
     Omni.on('menu', function () {
       renderChrome(); renderCatNav(); renderMenu(); revealCards(); applySearch();

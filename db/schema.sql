@@ -116,12 +116,60 @@ group by 1, 2;
 --   node -e "console.log(require('bcryptjs').hashSync('staff123', 10))" )
 -- ============================================================
 insert into restaurants (slug, name, tagline, menu_base_url, gst_rate)
-values ('omni-bistro', 'Omni Bistro', 'Modern Indian kitchen · Jubilee Hills', 'https://omni-sitee.vercel.app/', 5.00)
+values ('omni-bistro', 'Mid-Land Restaurant', 'Kodad · Hyderabad–Vijayawada Highway', 'https://mid-land-menu.vercel.app/', 5.00)
 on conflict (slug) do nothing;
 
--- Example: give every table a QR token
--- insert into dining_tables (restaurant_id, table_no, seats, qr_token)
--- select r.id, lpad(g::text, 2, '0'), 4, 'omni-' || lpad(g::text, 2, '0')
--- from restaurants r, generate_series(1, 12) g
--- where r.slug = 'omni-bistro'
--- on conflict do nothing;
+-- 16 tables with QR tokens (idempotent; safe to re-run)
+insert into dining_tables (restaurant_id, table_no, seats, qr_token)
+select r.id, lpad(g::text, 2, '0'), case when g <= 10 then 4 else 6 end,
+       'midland-' || lpad(g::text, 2, '0')
+from restaurants r, generate_series(1, 16) g
+where r.slug = 'omni-bistro'
+on conflict (restaurant_id, table_no) do nothing;
+
+-- 6 menu categories (idempotent)
+insert into categories (restaurant_id, name, sort_order)
+select r.id, c.name, c.sort_order
+from restaurants r
+cross join (values
+  ('Breakfast', 1),
+  ('Starters', 2),
+  ('Biryani', 3),
+  ('Curries & Rice', 4),
+  ('Beverages', 5),
+  ('Desserts', 6)
+) as c(name, sort_order)
+where r.slug = 'omni-bistro'
+  and not exists (
+    select 1 from categories x where x.restaurant_id = r.id and x.name = c.name
+  );
+
+-- 18 menu items matching the frontend seed (idempotent)
+insert into menu_items (restaurant_id, category_id, name, description, price, is_veg, is_available, is_water, tag, sort_order)
+select r.id, c.id, m.name, m.description, m.price, m.is_veg, true, m.is_water, m.tag, m.sort_order
+from restaurants r
+join (values
+  ('Breakfast', 'Idli & Vada Sambar', 'Three steamed idlis, one medu vada, sambar and coconut chutney.', 70, true, false, 'All-day', 1),
+  ('Breakfast', 'Masala Dosa', 'Crisp dosa, potato masala, chutney and sambar.', 90, true, false, null, 2),
+  ('Starters', 'Chicken 65', 'Crisp fried chicken, curry leaf, green chilli.', 240, false, false, 'Most loved', 3),
+  ('Starters', 'Paneer Tikka', 'Charred cottage cheese, bell peppers, mint chutney.', 220, true, false, null, 4),
+  ('Starters', 'Chicken Manchurian', 'Indo-Chinese classic, glossy sauce, spring onion.', 230, false, false, null, 5),
+  ('Starters', 'Tandoori Chicken (Half)', 'Clay-oven chicken, charred spice crust, lemon and onion.', 320, false, false, null, 6),
+  ('Starters', 'Margherita Pizza', 'Nine-inch hand-stretched base, mozzarella, basil.', 180, true, false, null, 7),
+  ('Biryani', 'Hyderabadi Chicken Biryani', 'Dum-cooked basmati, saffron, fried onion, boiled egg.', 280, false, false, 'Signature', 8),
+  ('Biryani', 'Mutton Dum Biryani', 'Slow-cooked mutton, long-grain rice, raita on the side.', 340, false, false, null, 9),
+  ('Biryani', 'Veg Dum Biryani', 'Layered basmati, garden vegetables, warm spice.', 200, true, false, null, 10),
+  ('Curries & Rice', 'Paneer Butter Masala', 'Tomato-cashew gravy, paneer, butter naan alongside.', 230, true, false, null, 11),
+  ('Curries & Rice', 'Dal Makhani', 'Black lentils simmered overnight, finished with cream.', 210, true, false, null, 12),
+  ('Curries & Rice', 'Veg Fried Rice', 'Wok-tossed rice, carrot, beans, spring onion.', 180, true, false, null, 13),
+  ('Beverages', 'Cold Coffee', 'Double espresso, cold milk, cocoa dust.', 100, true, false, null, 14),
+  ('Beverages', 'Fresh Lime Soda', 'Lime, soda, mint. Sweet or salted.', 60, true, false, null, 15),
+  ('Beverages', 'Chilled Water Bottle', '1 litre packaged drinking water, served chilled.', 20, true, true, null, 16),
+  ('Desserts', 'Chocolate Brownie', 'Warm brownie, vanilla ice cream, chocolate sauce.', 120, true, false, null, 17),
+  ('Desserts', 'Gulab Jamun', 'Two warm jamuns in cardamom syrup, pistachio.', 80, true, false, null, 18)
+) as m(cat, name, description, price, is_veg, is_water, tag, sort_order)
+join categories c on c.restaurant_id = r.id and c.name = m.cat
+where r.slug = 'omni-bistro'
+  and not exists (
+    select 1 from menu_items x where x.restaurant_id = r.id and x.name = m.name
+  );

@@ -113,7 +113,11 @@
     $('#app').style.display = 'grid';
     bindShell();
     renderAll();
-    setInterval(function () { renderOrders(); renderFeed(); }, 30000);
+    if (Omni.mode() === 'api') Omni.refresh(true, false);
+    setInterval(function () {
+      if (Omni.mode() === 'api') Omni.refresh(true, false);
+      renderOrders(); renderFeed();
+    }, 10000);
   }
 
   /* ---------- shell ---------- */
@@ -294,9 +298,10 @@
         ? '<span class="badge badge--water"><i></i>Water request</span>'
         : '<span class="badge badge--' + o.status + '"><i></i>' + STATUS_LABEL[o.status] + '</span>';
 
+    var oItems = o.items || [];
     var items = '';
-    if (o.items.length) {
-      items = '<ul class="order-items">' + o.items.map(function (l) {
+    if (oItems.length) {
+      items = '<ul class="order-items">' + oItems.map(function (l) {
         return '<li><span><span class="qty">' + l.qty + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
           '<span class="line-total">' + Omni.money(l.price * l.qty) + '</span></li>';
       }).join('') + '</ul>';
@@ -394,7 +399,7 @@
     recent.forEach(function (o) {
       Omni.pushNotification({
         title: 'Order ' + o.code + ' received · Table ' + o.table,
-        msg: o.items.map(function (l) { return l.qty + '× ' + l.name; }).join(', ') + ' · ' + Omni.money(o.total),
+        msg: (o.items || []).map(function (l) { return l.qty + '× ' + l.name; }).join(', ') + ' · ' + Omni.money(o.total),
         topic: 'kitchen',
         at: o.createdAt
       });

@@ -71,7 +71,11 @@
     $('#app').style.display = 'grid';
     bindShell();
     renderAll();
-    setInterval(renderAll, 60000);
+    if (Omni.mode() === 'api') Omni.refresh(true, true);
+    setInterval(function () {
+      if (Omni.mode() === 'api') Omni.refresh(true, true);
+      renderAll();
+    }, 30000);
   }
 
   function bindShell() {
@@ -280,7 +284,7 @@
       return '<tr>' +
         '<td style="font-weight:650">' + o.code + '</td>' +
         '<td>Table ' + o.table + '</td>' +
-        '<td style="color:var(--muted)">' + o.items.map(function (l) { return l.qty + '× ' + esc(l.name); }).join(', ') + '</td>' +
+        '<td style="color:var(--muted)">' + (o.items || []).map(function (l) { return l.qty + '× ' + esc(l.name); }).join(', ') + '</td>' +
         '<td class="num">' + money(o.total) + '</td>' +
         '<td>' + badge(o) + '</td>' +
         '<td style="color:var(--muted)">' + fmtTime(o.createdAt) + '</td>' +
@@ -320,7 +324,7 @@
       return true;
     }).slice(0, 40);
     $('#adminOrderGrid').innerHTML = list.length ? list.map(function (o) {
-      var items = o.items.length
+      var items = (o.items || []).length
         ? '<ul class="order-items">' + o.items.map(function (l) {
           return '<li><span><span class="qty">' + l.qty + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
             '<span class="line-total">' + money(l.price * l.qty) + '</span></li>';
