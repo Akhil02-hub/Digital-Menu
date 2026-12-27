@@ -1,0 +1,24 @@
+{
+  "name": "omni-sitee-digital-menu",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Omni.sitee \u2014 QR digital menu, table ordering, staff panel and owner dashboard for restaurants.",
+  "scripts": {
+    "build": "python3 build.py",
+    "build:prod": "python3 build.py --prod",
+    "dev": "vercel dev",
+    "deploy": "vercel --prod",
+    "api": "node server/index.js",
+    "test:load": "node tools/loadtest.mjs",
+    "qr": "python3 tools/build_qr.py",
+    "photos": "python3 tools/build_images.py"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^0.10.4",
+    "bcryptjs": "^2.4.3"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

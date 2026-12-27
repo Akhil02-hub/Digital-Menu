@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F7F4ED">
+<title>Mid-Land Restaurant · Digital Menu</title>
+<meta name="description" content="Scan, browse and order from your table at Mid-Land Restaurant, Kodad.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23244B3B'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='30' fill='%23F7F4ED' text-anchor='middle'%3EML%3C/text%3E%3C/svg%3E">
+<style>/*__CSS__*/</style>
+</head>
+<body>
+
+<header class="c-header" id="hdr">
+  <div class="c-header__inner">
+    <div class="h-top">
+      <button class="h-brand" id="brandBtn" aria-label="Mid-Land Restaurant details, map and Instagram">
+        <span class="brand-logo" id="brandLogo" aria-hidden="true"></span>
+        <span class="h-brand__text">
+          <span class="h-brand__name" id="brandName">Mid-Land Restaurant</span>
+          <span class="h-brand__sub" id="brandSub">Table <b>04</b></span>
+        </span>
+      </button>
+
+      <div class="h-actions">
+        <!-- redesigned top-right control: the DP (logo), live links, then the order button -->
+        <div class="order-cluster">
+          <button class="oc-dp" id="dpBtn" aria-label="Mid-Land Restaurant — Google Maps, Instagram and directions">
+            <span id="dpMark" aria-hidden="true"></span>
+          </button>
+          <div class="oc-links">
+            <a class="oc-link" id="ocMaps" href="#" target="_blank" rel="noopener" aria-label="Open Mid-Land Restaurant in Google Maps" title="Google Maps">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z"/><circle cx="12" cy="10" r="2.6"/></svg>
+            </a>
+            <a class="oc-link oc-link--ig" id="ocIg" href="#" target="_blank" rel="noopener" aria-label="Mid-Land Restaurant on Instagram" title="Instagram">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><path d="M17.5 6.5h.01"/></svg>
+            </a>
+          </div>
+          <span class="oc-div" aria-hidden="true"></span>
+          <button class="order-btn" id="cartBtn" aria-label="Open your order">
+          <span class="order-btn__icon">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
+            <i class="order-btn__badge" id="cartBadge">0</i>
+          </span>
+          <span class="order-btn__text">
+            <span class="order-btn__label" id="orderBtnLabel">Your order</span>
+            <span class="order-btn__amount" id="orderBtnAmount">₹0</span>
+          </span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="search-row" role="search">
+      <div class="search-field" id="searchField">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true" style="color:var(--muted);flex:none"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+        <input id="searchInput" type="search" placeholder="Search the menu…" aria-label="Search the menu" autocomplete="off">
+        <button class="clear-search" id="clearSearch" type="button" aria-label="Clear search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <button class="action-pill action-pill--water" id="waterBtn" aria-label="Add a chilled water bottle">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.7S5.5 9.4 5.5 14a6.5 6.5 0 0 0 13 0C18.5 9.4 12 2.7 12 2.7Z"/></svg>
+        <span class="action-pill__label" id="waterLabel">Water ₹20</span>
+      </button>
+
+      <button class="action-pill action-pill--bill" id="billBtn" aria-label="View your live bill">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3Z"/><path d="M9 8h6M9 12h6"/></svg>
+        <span class="action-pill__label">Bill</span>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero" aria-label="Welcome">
+    <div class="hero__media"><img id="heroImg" alt="" fetchpriority="high"></div>
+    <div class="hero__body">
+      <span class="hero__eyebrow" id="heroEyebrow"><span class="dot"></span>Now serving</span>
+      <h1 class="hero__title" id="heroTitle">Highway favourites, served hot.</h1>
+      <p class="hero__desc" id="heroDesc"></p>
+      <div class="hero__meta" id="heroMeta"></div>
+      <div class="hero__links" id="heroLinks"></div>
+    </div>
+  </section>
+
+  <div class="search-summary" id="searchSummary" style="display:none"></div>
+
+  <nav class="cat-nav" aria-label="Menu categories">
+    <div class="cat-nav__scroller" id="catNav"></div>
+  </nav>
+
+  <div class="menu-wrap" id="menuWrap"></div>
+</main>
+
+<footer class="c-footer">
+  <div class="c-footer__brand" id="footerName">Mid-Land Restaurant · Table 04</div>
+  <div id="footerMeta"></div>
+  <div class="c-footer__links">
+    <a href="#" data-open-about>Find us</a>
+    <a href="staff.html">Staff panel</a>
+    <a href="admin.html">Owner dashboard</a>
+    <a href="?table=01">Demo · Table 01 QR</a>
+  </div>
+</footer>
+
+<!-- mobile: one order button, bottom-right -->
+<button class="order-fab" id="orderFab" aria-label="Your order">
+  <span class="order-fab__icon">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8h12l-1 12H7L6 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
+    <i class="order-fab__badge" id="fabBadge">0</i>
+  </span>
+  <span class="order-fab__text">
+    <span class="order-fab__label">Your order</span>
+    <span class="order-fab__amount" id="fabAmount">₹0</span>
+  </span>
+</button>
+
+<!-- cart sheet -->
+<div class="sheet" id="cartSheet" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
+  <div class="sheet__scrim"></div>
+  <div class="sheet__panel">
+    <div class="sheet__grab"><i></i></div>
+    <div class="sheet__head">
+      <div>
+        <h2 class="sheet__title" id="cartTitle">Your order</h2>
+        <div class="sheet__sub" id="cartSub">Table 04 · sent straight to the kitchen</div>
+      </div>
+      <button class="sheet__close" data-close-sheet="cartSheet" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="sheet__body" id="cartBody"></div>
+    <div class="sheet__foot" id="cartFoot"></div>
+  </div>
+</div>
+
+<!-- bill sheet (live) -->
+<div class="sheet" id="billSheet" role="dialog" aria-modal="true" aria-labelledby="billTitle">
+  <div class="sheet__scrim"></div>
+  <div class="sheet__panel">
+    <div class="sheet__grab"><i></i></div>
+    <div class="sheet__head">
+      <div>
+        <h2 class="sheet__title" id="billTitle">Your bill</h2>
+        <div class="sheet__sub" id="billSub">Live running total · Table 04</div>
+      </div>
+      <button class="sheet__close" data-close-sheet="billSheet" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="sheet__body" id="billBody"></div>
+    <div class="sheet__foot" id="billFoot"></div>
+  </div>
+</div>
+
+<!-- food detail sheet (image expands out of the card) -->
+<div class="sheet sheet--item" id="itemSheet" role="dialog" aria-modal="true" aria-labelledby="itemName">
+  <div class="sheet__scrim"></div>
+  <div class="sheet__panel">
+    <div class="sheet__grab"><i></i></div>
+    <div class="item-hero" id="itemHero">
+      <img id="itemHeroImg" alt="">
+      <button class="item-hero__close" data-close-sheet="itemSheet" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="sheet__body" id="itemBody"></div>
+    <div class="sheet__foot" id="itemFoot"></div>
+  </div>
+</div>
+
+<!-- about / find us sheet -->
+<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+  <div class="sheet__scrim"></div>
+  <div class="sheet__panel">
+    <div class="sheet__grab"><i></i></div>
+    <div class="sheet__head">
+      <div>
+        <h2 class="sheet__title" id="aboutTitle">Mid-Land Restaurant</h2>
+        <div class="sheet__sub">Kodad · Hyderabad–Vijayawada Highway</div>
+      </div>
+      <button class="sheet__close" data-close-sheet="aboutSheet" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="sheet__body" id="aboutBody"></div>
+  </div>
+</div>
+
+<!-- order success -->
+<div class="success" id="success" role="dialog" aria-modal="true" aria-labelledby="successTitle">
+  <div class="success__card">
+    <div class="check-ring">
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle class="ring-bg" cx="50" cy="50" r="36"></circle>
+        <circle class="ring-fg" cx="50" cy="50" r="36"></circle>
+      </svg>
+      <div class="tick">
+        <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      </div>
+    </div>
+    <h2 id="successTitle">Order placed!</h2>
+    <p>Your order has been sent to the kitchen.</p>
+    <dl class="receipt">
+      <div class="receipt__row"><dt>Order number</dt><dd class="receipt__no" id="successOrder">#1048</dd></div>
+      <div class="receipt__row"><dt>Table</dt><dd id="successTable">Table 04</dd></div>
+      <div class="receipt__row"><dt>Items</dt><dd id="successItems">2 items</dd></div>
+      <div class="receipt__row"><dt>Placed at</dt><dd id="successTime">20:14</dd></div>
+      <div class="receipt__row"><dt>Total</dt><dd id="successTotal">₹0</dd></div>
+    </dl>
+    <button class="btn btn--block" id="successClose">Back to menu</button>
+    <button class="btn btn--ghost btn--block" id="successBill" style="margin-top:8px">View live bill</button>
+  </div>
+</div>
+
+<div class="toast-stack" id="toasts" aria-live="polite"></div>
+
+<script>/*__JS__*/</script>
+</body>
+</html>

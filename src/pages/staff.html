@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#244B3B">
+<title>Staff Panel · Mid-Land Restaurant</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23244B3B'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='26' fill='%23F7F4ED' text-anchor='middle'%3EML%3C/text%3E%3C/svg%3E">
+<style>/*__CSS__*/</style>
+</head>
+<body class="panel-body">
+
+<!-- ============ AUTH ============ -->
+<div class="auth" id="authScreen">
+  <div class="auth__card">
+    <div class="auth__brand">
+      <div class="brand-mark" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 48 48" aria-hidden="true"><text x="24" y="28" text-anchor="middle" font-family="Georgia,serif" font-size="19" font-weight="600" fill="#F4EFE3" letter-spacing="-0.6">ML</text><path d="M12.5 35h8.2M27.3 35h8.2" stroke="#F4EFE3" stroke-width="1.4" stroke-linecap="round" opacity=".7"/><circle cx="24" cy="35" r="1.6" fill="#E56A45"/></svg></div>
+      <div>
+        <div style="font-family:var(--serif);font-size:15px;line-height:1.2">Mid-Land Restaurant</div>
+        <div style="font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)">Staff panel</div>
+      </div>
+    </div>
+    <h1 class="auth__title">Staff sign in</h1>
+    <p class="auth__sub">Order desk, menu and QR management for the floor team.</p>
+    <form id="loginForm" autocomplete="on">
+      <div class="field">
+        <label for="pw">Shared floor password</label>
+        <div class="pw-wrap">
+          <input id="pw" type="password" placeholder="Enter password" autocomplete="current-password" required>
+          <button class="pw-toggle" type="button" id="pwToggle" aria-label="Show password">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="auth__error" id="loginError">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+        <span>Wrong password. Try again.</span>
+      </div>
+      <button class="btn btn--block" type="submit" style="min-height:48px">Sign in</button>
+    </form>
+    <div class="auth__hint">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span>Demo build · password <code>staff123</code>. In production this posts to <code>/api/auth</code> and is checked against a bcrypt hash server-side.</span>
+    </div>
+    <div class="auth__links">
+      <a href="index.html">← Customer menu</a>
+      <a href="admin.html">Owner panel →</a>
+    </div>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<div class="shell" id="app" style="display:none">
+  <aside class="side">
+    <div class="side__brand">
+      <div class="brand-mark" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 48 48" aria-hidden="true"><text x="24" y="28" text-anchor="middle" font-family="Georgia,serif" font-size="19" font-weight="600" fill="#F4EFE3" letter-spacing="-0.6">ML</text><path d="M12.5 35h8.2M27.3 35h8.2" stroke="#F4EFE3" stroke-width="1.4" stroke-linecap="round" opacity=".7"/><circle cx="24" cy="35" r="1.6" fill="#E56A45"/></svg></div>
+      <div><b>Mid-Land Restaurant</b><span>Staff panel</span></div>
+    </div>
+    <nav class="side__nav" id="sideNav" aria-label="Sections">
+      <button class="side-link is-active" data-view="dashboard">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg>
+        Dashboard
+      </button>
+      <button class="side-link" data-view="orders">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h5"/></svg>
+        Orders <span class="badge badge--new" id="navOrderCount" style="margin-left:auto">0</span>
+      </button>
+      <button class="side-link" data-view="menu">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h16M4 19h10"/></svg>
+        Menu
+      </button>
+      <button class="side-link" data-view="qr">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14h1M14 20h3M20 18v3"/></svg>
+        QR codes
+      </button>
+      <button class="side-link" data-view="settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.4-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 11a2 2 0 1 1 0 4Z"/></svg>
+        Settings
+      </button>
+    </nav>
+    <div class="side__foot">
+      <div class="side__who">Signed in as floor staff<br>Table service · shift 2</div>
+      <button class="side__logout" id="logoutBtn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
+        Logout
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div>
+        <div class="topbar__title" id="viewTitle">Dashboard</div>
+        <div class="topbar__sub" id="viewSub">Live service · Mid-Land Restaurant</div>
+      </div>
+      <div class="topbar__actions">
+        <span class="live-dot"><i></i>Live</span>
+        <button class="icon-btn hide-mobile" id="topLogout" aria-label="Logout">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="content">
+      <!-- DASHBOARD -->
+      <section class="view is-active" id="view-dashboard">
+        <div class="stat-grid" id="dashStats"></div>
+        <div class="grid-2" id="dashCols">
+          <div class="card">
+            <div class="card__head">
+              <div>
+                <div class="card__title">Live orders</div>
+                <div class="card__sub">Newest first · tap a status to move the order along</div>
+              </div>
+              <div class="seg" id="dashSeg">
+                <button class="is-active" data-filter="active">Active</button>
+                <button data-filter="all">All today</button>
+              </div>
+            </div>
+            <div class="order-grid" id="dashOrders"></div>
+          </div>
+          <div class="card">
+            <div class="card__head">
+              <div>
+                <div class="card__title">ntfy notifications</div>
+                <div class="card__sub">Mirror of what the kitchen topic receives</div>
+              </div>
+              <span class="badge badge--water"><i></i>omni-kitchen</span>
+            </div>
+            <div class="feed" id="feed"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ORDERS -->
+      <section class="view" id="view-orders">
+        <div class="card">
+          <div class="card__head">
+            <div>
+              <div class="card__title">All orders</div>
+              <div class="card__sub" id="ordersSub">Table-wise order history and delivery status</div>
+            </div>
+            <div class="toolbar">
+              <div class="search-field">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" style="color:var(--muted);flex:none"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+                <input id="orderSearch" placeholder="Order no. or table…" aria-label="Search orders" autocomplete="off">
+              </div>
+              <div class="seg" id="orderSeg">
+                <button class="is-active" data-filter="active">Active</button>
+                <button data-filter="delivered">Delivered</button>
+                <button data-filter="all">All</button>
+              </div>
+            </div>
+          </div>
+          <div class="order-grid" id="ordersList"></div>
+        </div>
+      </section>
+
+      <!-- MENU -->
+      <section class="view" id="view-menu">
+        <div class="card">
+          <div class="card__head">
+            <div>
+              <div class="card__title">Menu management</div>
+              <div class="card__sub" id="menuSub">Prices, images and availability go live on the customer menu instantly</div>
+            </div>
+            <div class="toolbar">
+              <div class="search-field">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" style="color:var(--muted);flex:none"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+                <input id="menuSearch" placeholder="Search items…" aria-label="Search menu items" autocomplete="off">
+              </div>
+              <button class="btn" id="addItemBtn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                Add item
+              </button>
+            </div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th>Item</th>
+                  <th>Category</th>
+                  <th class="num">Price</th>
+                  <th>Availability</th>
+                  <th class="num">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="menuTable"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="note">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+          <span>Image URLs are validated on paste — a direct image link from Pinterest, Unsplash or any image host works. Page links that only contain a picture are rejected and replaced with a fallback so the menu never shows a broken card.</span>
+        </div>
+      </section>
+
+      <!-- QR -->
+      <section class="view" id="view-qr">
+        <div class="card">
+          <div class="card__head">
+            <div>
+              <div class="card__title">Table QR codes</div>
+              <div class="card__sub">Each code opens the menu with the table already identified</div>
+            </div>
+            <button class="btn btn--ghost" id="printAllQr">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6"/><rect x="6" y="13" width="12" height="8" rx="1.5"/><path d="M6 17H3v-6h3M21 17h-3v-6h3"/></svg>
+              Print sheet
+            </button>
+          </div>
+          <div class="qr-grid" id="qrGrid"></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="grid-2" id="settingsCols">
+          <div class="card">
+            <div class="card__head"><div><div class="card__title">Restaurant</div><div class="card__sub">Shown on the customer menu</div></div></div>
+            <dl style="margin:0">
+              <div class="kv"><dt>Name</dt><dd id="setName">Mid-Land Restaurant</dd></div>
+              <div class="kv"><dt>Tagline</dt><dd id="setTagline"></dd></div>
+              <div class="kv"><dt>Kitchen hours</dt><dd id="setHours"></dd></div>
+              <div class="kv"><dt>Tables live</dt><dd id="setTables">12</dd></div>
+              <div class="kv"><dt>GST (inside menu prices)</dt><dd id="setTax">5%</dd></div>
+              <div class="kv"><dt>Menu base URL</dt><dd id="setBase" style="font-size:12px;font-weight:500"></dd></div>
+            </dl>
+          </div>
+          <div class="card">
+            <div class="card__head"><div><div class="card__title">ntfy notifications</div><div class="card__sub">Server-side only — configured in Vercel environment variables</div></div></div>
+            <dl style="margin:0">
+              <div class="kv"><dt>NTFY_URL</dt><dd style="font-family:ui-monospace,Menlo,monospace;font-size:12px">https://ntfy.sh</dd></div>
+              <div class="kv"><dt>NTFY_TOPIC_KITCHEN</dt><dd style="font-family:ui-monospace,Menlo,monospace;font-size:12px">omni-kitchen-••••</dd></div>
+              <div class="kv"><dt>NTFY_TOPIC_WAITERS</dt><dd style="font-family:ui-monospace,Menlo,monospace;font-size:12px">omni-waiters-••••</dd></div>
+              <div class="kv"><dt>NTFY_TOKEN</dt><dd style="font-family:ui-monospace,Menlo,monospace;font-size:12px">•••••••• (secret)</dd></div>
+            </dl>
+            <div class="note" style="margin-top:12px">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+              <span>Notifications are published by <code>/api/orders</code> after the order row is written to Neon. Nothing sensitive ships to the browser.</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card__head"><div><div class="card__title">Demo data</div><div class="card__sub">Reset the sample service to its starting state</div></div></div>
+            <div class="toolbar">
+              <button class="btn btn--danger" id="resetBtn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+                Reset demo data
+              </button>
+              <a class="btn btn--ghost" href="index.html">Open customer menu</a>
+              <a class="btn btn--ghost" href="admin.html">Owner panel</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- item modal -->
+<div class="modal" id="itemModal" role="dialog" aria-modal="true" aria-labelledby="itemModalTitle">
+  <div class="modal__scrim" data-close-modal="itemModal"></div>
+  <div class="modal__panel">
+    <div class="modal__head">
+      <h2 class="modal__title" id="itemModalTitle">Add menu item</h2>
+      <button class="sheet__close" data-close-modal="itemModal" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="modal__body" id="itemForm">
+      <input type="hidden" id="fId">
+      <div class="field">
+        <label for="fName">Item name</label>
+        <input id="fName" required placeholder="Paneer Tikka">
+      </div>
+      <div class="field">
+        <label for="fDesc">Description</label>
+        <textarea id="fDesc" placeholder="Charred cottage cheese, bell peppers, mint chutney."></textarea>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="fPrice">Price (₹)</label>
+          <input id="fPrice" type="number" min="1" step="1" required placeholder="240">
+        </div>
+        <div class="field">
+          <label for="fCat">Category</label>
+          <select id="fCat"></select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="fImage">Image URL</label>
+        <input id="fImage" type="url" placeholder="https://images.unsplash.com/…" autocomplete="off">
+        <div class="field__hint" id="imgHint">Paste a direct image link. Leave empty to use the bundled photo.</div>
+      </div>
+      <div class="img-preview" id="imgPreview"><span>Image preview</span></div>
+      <div class="field-row">
+        <label class="switch" style="align-self:end;height:44px">
+          <input type="checkbox" id="fVeg" checked>
+          <span class="switch__track"></span>
+          <span class="switch__label">Vegetarian</span>
+        </label>
+        <label class="switch" style="align-self:end;height:44px">
+          <input type="checkbox" id="fAvailable" checked>
+          <span class="switch__track"></span>
+          <span class="switch__label">Available</span>
+        </label>
+      </div>
+      <div class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close-modal="itemModal">Cancel</button>
+        <button type="submit" class="btn" id="itemSave">Save item</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- table modal -->
+<div class="modal" id="tableModal" role="dialog" aria-modal="true" aria-labelledby="tableModalTitle">
+  <div class="modal__scrim" data-close-modal="tableModal"></div>
+  <div class="modal__panel" style="max-width:400px">
+    <div class="modal__head">
+      <h2 class="modal__title" id="tableModalTitle">Create QR code</h2>
+      <button class="sheet__close" data-close-modal="tableModal" aria-label="Close">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <form class="modal__body" id="tableForm">
+      <div class="field">
+        <label for="fTable">Table number</label>
+        <input id="fTable" type="number" min="1" max="99" required placeholder="13">
+        <div class="field__hint">Generates a QR code that opens the menu with this table pre-selected.</div>
+      </div>
+      <div class="modal__foot">
+        <button type="button" class="btn btn--ghost" data-close-modal="tableModal">Cancel</button>
+        <button type="submit" class="btn">Create QR</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast-stack" id="toasts" aria-live="polite"></div>
+
+<script>/*__JS__*/</script>
+</body>
+</html>

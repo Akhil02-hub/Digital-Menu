@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#244B3B">
+<title>Owner Dashboard · Mid-Land Restaurant</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23244B3B'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='26' fill='%23F7F4ED' text-anchor='middle'%3EML%3C/text%3E%3C/svg%3E">
+<style>/*__CSS__*/</style>
+</head>
+<body class="panel-body">
+
+<!-- ============ AUTH ============ -->
+<div class="auth" id="authScreen">
+  <div class="auth__card">
+    <div class="auth__brand">
+      <div class="brand-mark" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 48 48" aria-hidden="true"><text x="24" y="28" text-anchor="middle" font-family="Georgia,serif" font-size="19" font-weight="600" fill="#F4EFE3" letter-spacing="-0.6">ML</text><path d="M12.5 35h8.2M27.3 35h8.2" stroke="#F4EFE3" stroke-width="1.4" stroke-linecap="round" opacity=".7"/><circle cx="24" cy="35" r="1.6" fill="#E56A45"/></svg></div>
+      <div>
+        <div style="font-family:var(--serif);font-size:15px;line-height:1.2">Mid-Land Restaurant</div>
+        <div style="font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)">Owner dashboard</div>
+      </div>
+    </div>
+    <h1 class="auth__title">Owner sign in</h1>
+    <p class="auth__sub">Revenue, orders and menu health for the whole restaurant.</p>
+    <form id="loginForm" autocomplete="on">
+      <div class="field">
+        <label for="pw">Owner password</label>
+        <div class="pw-wrap">
+          <input id="pw" type="password" placeholder="Enter password" autocomplete="current-password" required>
+          <button class="pw-toggle" type="button" id="pwToggle" aria-label="Show password">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="auth__error" id="loginError">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+        <span>Wrong password. Try again.</span>
+      </div>
+      <button class="btn btn--block" type="submit" style="min-height:48px">Sign in</button>
+    </form>
+    <div class="auth__hint">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+      <span>Demo build · password <code>admin123</code>. Production uses a salted hash in Neon and an HttpOnly session cookie.</span>
+    </div>
+    <div class="auth__links">
+      <a href="index.html">← Customer menu</a>
+      <a href="staff.html">Staff panel →</a>
+    </div>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<div class="shell" id="app" style="display:none">
+  <aside class="side">
+    <div class="side__brand">
+      <div class="brand-mark" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 48 48" aria-hidden="true"><text x="24" y="28" text-anchor="middle" font-family="Georgia,serif" font-size="19" font-weight="600" fill="#F4EFE3" letter-spacing="-0.6">ML</text><path d="M12.5 35h8.2M27.3 35h8.2" stroke="#F4EFE3" stroke-width="1.4" stroke-linecap="round" opacity=".7"/><circle cx="24" cy="35" r="1.6" fill="#E56A45"/></svg></div>
+      <div><b>Mid-Land Restaurant</b><span>Owner dashboard</span></div>
+    </div>
+    <nav class="side__nav" id="sideNav" aria-label="Sections">
+      <button class="side-link is-active" data-view="overview">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="15" width="7" height="6" rx="2"/></svg>
+        Overview
+      </button>
+      <button class="side-link" data-view="revenue">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4M13 15V7M18 15v-6"/></svg>
+        Revenue
+      </button>
+      <button class="side-link" data-view="menu">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16M4 12h16M4 19h10"/></svg>
+        Menu
+      </button>
+      <button class="side-link" data-view="orders">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11h7M9 15h5"/></svg>
+        Orders
+      </button>
+      <button class="side-link" data-view="settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.4-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 11a2 2 0 1 1 0 4Z"/></svg>
+        Settings
+      </button>
+    </nav>
+    <div class="side__foot">
+      <div class="side__who">Signed in as owner<br>Full access · all tables</div>
+      <button class="side__logout" id="logoutBtn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
+        Logout
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <div class="topbar">
+      <div>
+        <div class="topbar__title" id="viewTitle">Overview</div>
+        <div class="topbar__sub" id="viewSub">Today · Mid-Land Restaurant, Kodad</div>
+      </div>
+      <div class="topbar__actions">
+        <span class="live-dot"><i></i>Live</span>
+        <button class="icon-btn hide-mobile" id="topLogout" aria-label="Logout">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="content">
+      <!-- OVERVIEW -->
+      <section class="view is-active" id="view-overview">
+        <div class="stat-grid" id="kpis"></div>
+        <div class="grid-2" id="overviewCols">
+          <div class="card">
+            <div class="card__head">
+              <div><div class="card__title">Revenue · last 14 days</div><div class="card__sub">Daily takings including GST</div></div>
+              <span class="badge badge--ok"><i></i>Live data</span>
+            </div>
+            <div id="revChart"></div>
+            <div class="legend">
+              <span><i style="background:var(--forest)"></i>Daily revenue</span>
+              <span><i style="background:var(--orange)"></i>Today</span>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card__head">
+              <div><div class="card__title">Menu health</div><div class="card__sub">Availability at a glance</div></div>
+            </div>
+            <div id="menuHealth"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <div><div class="card__title">Orders today</div><div class="card__sub">Every ticket from the floor, newest first</div></div>
+            <a class="btn btn--ghost btn--sm" href="staff.html">Open staff panel</a>
+          </div>
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>Order</th><th>Table</th><th>Items</th><th class="num">Total</th><th>Status</th><th>Time</th></tr></thead>
+              <tbody id="todayOrders"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- REVENUE -->
+      <section class="view" id="view-revenue">
+        <div class="stat-grid" id="revKpis"></div>
+        <div class="card">
+          <div class="card__head">
+            <div><div class="card__title">Monthly revenue</div><div class="card__sub">Last 6 months</div></div>
+          </div>
+          <div id="monthChart"></div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <div><div class="card__title">Daily order count</div><div class="card__sub">Tickets per day, last 14 days</div></div>
+          </div>
+          <div id="orderChart"></div>
+          <div class="legend"><span><i style="background:var(--forest)"></i>Orders per day</span></div>
+        </div>
+        <div class="card">
+          <div class="card__head">
+            <div><div class="card__title">Day by day</div><div class="card__sub">Revenue, orders and average ticket</div></div>
+          </div>
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>Date</th><th class="num">Orders</th><th class="num">Revenue</th><th class="num">Avg. ticket</th></tr></thead>
+              <tbody id="revTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- MENU -->
+      <section class="view" id="view-menu">
+        <div class="stat-grid" id="menuKpis"></div>
+        <div class="card">
+          <div class="card__head">
+            <div><div class="card__title">Menu overview</div><div class="card__sub">Read-only here · edit from the staff panel</div></div>
+            <a class="btn btn--ghost btn--sm" href="staff.html">Edit menu</a>
+          </div>
+          <div class="tbl-wrap">
+            <table class="tbl">
+              <thead><tr><th>Item</th><th>Category</th><th class="num">Price</th><th>Status</th></tr></thead>
+              <tbody id="adminMenuTable"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ORDERS -->
+      <section class="view" id="view-orders">
+        <div class="stat-grid" id="orderKpis"></div>
+        <div class="card">
+          <div class="card__head">
+            <div><div class="card__title">Order monitoring</div><div class="card__sub">Latest 40 tickets across all tables</div></div>
+            <div class="seg" id="adminOrderSeg">
+              <button class="is-active" data-filter="all">All</button>
+              <button data-filter="active">Active</button>
+              <button data-filter="delivered">Delivered</button>
+            </div>
+          </div>
+          <div class="order-grid" id="adminOrderGrid"></div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="card">
+          <div class="card__head"><div><div class="card__title">Deployment</div><div class="card__sub">How this build is wired</div></div></div>
+          <dl style="margin:0">
+            <div class="kv"><dt>Frontend</dt><dd>HTML · CSS · JavaScript</dd></div>
+            <div class="kv"><dt>Hosting</dt><dd>Vercel</dd></div>
+            <div class="kv"><dt>Database</dt><dd>Neon PostgreSQL</dd></div>
+            <div class="kv"><dt>Notifications</dt><dd>ntfy (kitchen + waiters topics)</dd></div>
+            <div class="kv"><dt>Owner auth</dt><dd>Password hash verification</dd></div>
+            <div class="kv"><dt>Staff auth</dt><dd>Shared password</dd></div>
+            <div class="kv"><dt>Food images</dt><dd>External image URLs</dd></div>
+            <div class="kv"><dt>QR codes</dt><dd>Generated per table</dd></div>
+          </dl>
+        </div>
+        <div class="card">
+          <div class="card__head"><div><div class="card__title">Demo data</div><div class="card__sub">Shared with the customer menu and staff panel</div></div></div>
+          <div class="toolbar">
+            <button class="btn btn--danger" id="resetBtn">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+              Reset demo data
+            </button>
+            <a class="btn btn--ghost" href="index.html">Customer menu</a>
+            <a class="btn btn--ghost" href="staff.html">Staff panel</a>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="toast-stack" id="toasts" aria-live="polite"></div>
+
+<script>/*__JS__*/</script>
+</body>
+</html>
