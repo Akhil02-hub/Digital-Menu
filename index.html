@@ -2680,6 +2680,20 @@
       .link-row {
         transition: none !important
       }
+
+      /* Kill the premium jump + ripple for users who opted out of motion */
+      .order-fab.is-bump,
+      .order-fab.is-bump .order-fab__icon,
+      .order-fab.is-bump .order-fab__badge.is-on,
+      .order-btn.is-bump,
+      .order-btn.is-bump .order-btn__icon,
+      .order-btn.is-bump .order-btn__badge.is-on {
+        animation: none !important;
+      }
+
+      .order-fab.is-bump::before {
+        display: none !important;
+      }
     }
 
     /* ---------- toast ---------- */
@@ -4824,30 +4838,99 @@
     }
 
     /* ---------- floating order control: spring lift when it fills ---------- */
+    /* Premium jump: overshoot spring + secondary bounce + ripple ring + icon/badge pops.
+       Layered timings feel "expensive": the jump itself snaps in 450 ms, the ripple
+       lingers for 600 ms, and the icon/badge pop in sync with the first beat. */
     @keyframes fabSpring {
       0% {
-        transform: translateY(0) scale(1)
+        transform: translateY(0) scale(1) rotate(0deg);
       }
 
-      40% {
-        transform: translateY(-7px) scale(1.055)
+      15% {
+        transform: translateY(-14px) scale(1.12) rotate(-2deg);
       }
 
-      68% {
-        transform: translateY(1px) scale(.985)
+      35% {
+        transform: translateY(2px) scale(.94) rotate(1deg);
+      }
+
+      55% {
+        transform: translateY(-7px) scale(1.06) rotate(-1deg);
+      }
+
+      75% {
+        transform: translateY(1px) scale(.985) rotate(0deg);
       }
 
       100% {
-        transform: translateY(0) scale(1)
+        transform: translateY(0) scale(1) rotate(0deg);
+      }
+    }
+
+    @keyframes fabIconPop {
+      0% {
+        transform: scale(1) rotate(0deg);
+      }
+
+      30% {
+        transform: scale(1.22) rotate(-8deg);
+      }
+
+      60% {
+        transform: scale(.92) rotate(4deg);
+      }
+
+      100% {
+        transform: scale(1) rotate(0deg);
+      }
+    }
+
+    @keyframes fabRipple {
+      0% {
+        transform: scale(.85);
+        opacity: .7;
+      }
+
+      100% {
+        transform: scale(1.28);
+        opacity: 0;
       }
     }
 
     .order-fab.is-bump {
-      animation: fabSpring var(--t-cart) var(--ease-spring)
+      animation: fabSpring 450ms var(--ease-spring);
+      will-change: transform;
+    }
+
+    .order-fab.is-bump .order-fab__icon {
+      animation: fabIconPop 450ms var(--ease-spring);
+    }
+
+    .order-fab.is-bump .order-fab__badge.is-on {
+      animation: badgeBump 450ms var(--ease-spring);
+    }
+
+    .order-fab.is-bump::before {
+      content: '';
+      position: absolute;
+      inset: -6px;
+      border-radius: 24px;
+      border: 2px solid var(--orange);
+      opacity: 0;
+      pointer-events: none;
+      animation: fabRipple 600ms var(--ease) forwards;
     }
 
     .order-btn.is-bump {
-      animation: orderBump var(--t-cart) var(--ease-spring)
+      animation: orderBump 450ms var(--ease-spring);
+    }
+
+    .order-btn.is-bump .order-btn__icon {
+      animation: fabIconPop 450ms var(--ease-spring);
+    }
+
+    .order-btn.is-bump .order-btn__badge.is-on {
+      animation: badgeBump 450ms var(--ease-spring);
     }
 
     /* ---------- success: 500 ms layered check ---------- */
