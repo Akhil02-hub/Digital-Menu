@@ -11,9 +11,10 @@ create table if not exists restaurants (
   tagline       text,
   logo_url      text,
   menu_base_url text,                          -- https://your-app.vercel.app/
-  gst_rate      numeric(5,2) not null default 5.00,
   created_at    timestamptz not null default now()
 );
+
+alter table restaurants drop column if exists gst_rate;
 
 -- owner + staff credentials. Passwords are bcrypt hashes, never plaintext.
 create table if not exists staff_users (
@@ -71,9 +72,13 @@ create table if not exists orders (
   note          text,
   idempotency_key text,                        -- retries of the same checkout collapse to one row
   created_at    timestamptz not null default now(),
-  delivered_at  timestamptz,
-  unique (restaurant_id, code)
+  delivered_at  timestamptz
 );
+
+-- order numbers restart at #1 each day: code uniqueness is per restaurant per day
+alter table orders drop constraint if exists orders_restaurant_id_code_key;
+create unique index if not exists idx_orders_day_code
+  on orders (restaurant_id, code, (date_trunc('day', created_at)));
 
 create table if not exists order_items (
   id             serial primary key,
@@ -115,8 +120,8 @@ group by 1, 2;
 -- Seed (edit to taste, then create hashes with:
 --   node -e "console.log(require('bcryptjs').hashSync('staff123', 10))" )
 -- ============================================================
-insert into restaurants (slug, name, tagline, menu_base_url, gst_rate)
-values ('omni-bistro', 'Mid-Land Restaurant', 'Kodad · Hyderabad–Vijayawada Highway', 'https://mid-land-menu.vercel.app/', 5.00)
+insert into restaurants (slug, name, tagline, menu_base_url)
+values ('menudemo', 'Mid-Land Restaurant', 'Kodad · Hyderabad–Vijayawada Highway', 'https://mid-land-menu.vercel.app/')
 on conflict (slug) do nothing;
 
 -- 16 tables with QR tokens (idempotent; safe to re-run)
@@ -124,7 +129,7 @@ insert into dining_tables (restaurant_id, table_no, seats, qr_token)
 select r.id, lpad(g::text, 2, '0'), case when g <= 10 then 4 else 6 end,
        'midland-' || lpad(g::text, 2, '0')
 from restaurants r, generate_series(1, 16) g
-where r.slug = 'omni-bistro'
+where r.slug = 'menudemo'
 on conflict (restaurant_id, table_no) do nothing;
 
 -- 6 menu categories (idempotent)
@@ -139,7 +144,7 @@ cross join (values
   ('Beverages', 5),
   ('Desserts', 6)
 ) as c(name, sort_order)
-where r.slug = 'omni-bistro'
+where r.slug = 'menudemo'
   and not exists (
     select 1 from categories x where x.restaurant_id = r.id and x.name = c.name
   );
@@ -169,7 +174,24 @@ join (values
   ('Desserts', 'Gulab Jamun', 'Two warm jamuns in cardamom syrup, pistachio.', 80, true, false, null, 18)
 ) as m(cat, name, description, price, is_veg, is_water, tag, sort_order)
 join categories c on c.restaurant_id = r.id and c.name = m.cat
-where r.slug = 'omni-bistro'
+where r.slug = 'menudemo'
   and not exists (
     select 1 from menu_items x where x.restaurant_id = r.id and x.name = m.name
   );
+
+-- ============================================================
+-- Idempotent upgrades for databases created before these columns existed.
+-- Safe to re-run on a fresh database; run this against an existing
+-- production database before deploying the current API.
+-- ============================================================
+alter table menu_items add column if not exists is_water boolean not null default false;
+alter table menu_items add column if not exists sort_order int not null default 0;
+alter table orders add column if not exists idempotency_key text;
+alter table orders add column if not exists note text;
+alter table orders add column if not exists delivered_at timestamptz;
+
+create unique index if not exists idx_orders_idempotency
+  on orders (restaurant_id, idempotency_key) where idempotency_key is not null;
+create index if not exists idx_orders_restaurant_created on orders (restaurant_id, created_at desc);
+create index if not exists idx_orders_table_status on orders (table_id, status);
+create index if not exists idx_menu_items_category on menu_items (restaurant_id, category_id, sort_order);

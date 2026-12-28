@@ -5,7 +5,7 @@ import { neon } from '@neondatabase/serverless';
 const DATABASE_URL = process.env.DATABASE_URL;
 export const sql = DATABASE_URL ? neon(DATABASE_URL) : null;
 
-export const RESTAURANT_SLUG = process.env.RESTAURANT_SLUG || 'omni-bistro';
+export const RESTAURANT_SLUG = process.env.RESTAURANT_SLUG || 'menudemo';
 
 export async function restaurantId() {
   if (!sql) throw new Error('DATABASE_URL is not configured');

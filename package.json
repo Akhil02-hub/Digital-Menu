@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Omni.sitee \u2014 QR digital menu, table ordering, staff panel and owner dashboard for restaurants.",
+  "description": "Omni.sitee — QR digital menu, table ordering, staff panel and owner dashboard for restaurants.",
   "scripts": {
     "build": "node tools/build.mjs --prod",
     "build:demo": "node tools/build.mjs",

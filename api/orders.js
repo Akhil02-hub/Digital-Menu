@@ -148,11 +148,8 @@ export default async function handler(req, res) {
         lines.push({ id: row.id, name: row.name, price: Number(row.price), qty });
       }
 
-      const [restaurant] = await sql`select gst_rate from restaurants where id = ${rid}`;
-      const gstRate = Number(restaurant && restaurant.gst_rate) || 0;
       const subtotal = lines.reduce((a, l) => a + l.price * l.qty, 0);
-      // menu prices already include GST — the total is the line sum, tax is derived
-      const tax = Math.round((subtotal * gstRate) / (100 + gstRate));
+      const tax = 0;
       const total = subtotal;
 
       // Code generation + insert. Retry on the rare concurrent code collision,
@@ -161,8 +158,11 @@ export default async function handler(req, res) {
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
           const [{ next_code }] = await sql`
-            select coalesce(max(regexp_replace(code, '\\D', '', 'g')::int), 1000) + 1 as next_code
-            from orders where restaurant_id = ${rid}`;
+            select coalesce(max(regexp_replace(code, '\\D', '', 'g')::int), 0) + 1 as next_code
+            from orders
+            where restaurant_id = ${rid}
+              and created_at >= date_trunc('day', now())
+              and created_at < date_trunc('day', now()) + interval '1 day'`;
           const code = `#${next_code}`;
           const [inserted] = await sql`
             insert into orders (restaurant_id, table_id, code, type, status, subtotal, tax, total, note, idempotency_key)

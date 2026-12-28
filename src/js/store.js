@@ -322,6 +322,9 @@
     attempts: 3
   };
   var PENDING_KEY = 'omni.pending.v1';
+  var PENDING_MAX_ATTEMPTS = 5;
+  var PENDING_MAX_AGE = 12 * 60 * 60 * 1000;
+  var flushInFlight = null;
 
   function uuid() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
@@ -329,8 +332,9 @@
   }
 
   /** fetch with a hard timeout and exponential backoff on 429/5xx/network */
-  function apiFetch(path, options, attempt) {
+  function apiFetch(path, options, attempt, maxAttempts) {
     attempt = attempt || 1;
+    maxAttempts = maxAttempts || TRANSPORT.attempts;
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TRANSPORT.timeout);
     var opts = Object.assign({}, options);
@@ -346,11 +350,11 @@
       throw err;
     }).catch(function (err) {
       clearTimeout(timer);
-      var canRetry = attempt < TRANSPORT.attempts && (err.retryable !== false);
+      var canRetry = attempt < maxAttempts && (err.retryable !== false);
       if (!canRetry) throw err;
       var wait = 250 * Math.pow(2, attempt - 1) + Math.random() * 120;
       return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
-        return apiFetch(path, options, attempt + 1);
+        return apiFetch(path, options, attempt + 1, maxAttempts);
       });
     });
   }
@@ -363,8 +367,15 @@
   }
   function queuePending(payload, key) {
     var list = readPending().filter(function (x) { return x.key !== key; });
-    list.push({ key: key, payload: payload, at: Date.now() });
-    writePending(list);
+    list.push({ key: key, payload: payload, at: Date.now(), attempts: 0 });
+    writePending(list.slice(-20));
+  }
+  function prunePending(list) {
+    var now = Date.now();
+    return list.filter(function (x) {
+      var attempts = x.attempts || 0;
+      return attempts < PENDING_MAX_ATTEMPTS && (now - (x.at || 0)) < PENDING_MAX_AGE;
+    });
   }
 
   /* ---------- public API ---------- */
@@ -595,25 +606,48 @@
       });
     },
 
-    /** Retry anything that failed while the guest was offline. */
+    /** Retry anything that failed while the guest was offline.
+       * Bounded: each entry gets a small number of attempts across page loads,
+       * and a flush cannot start while another one is running. This keeps a
+       * broken API from turning every boot into an order-retry storm. */
     flushPending: function () {
-      var list = readPending();
-      if (!list.length || TRANSPORT.mode !== 'api') return Promise.resolve(0);
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(0);
+      if (flushInFlight) return flushInFlight;
+
+      var list = prunePending(readPending());
+      writePending(list);
+      if (!list.length) return Promise.resolve(0);
+
       var sent = 0;
-      var chain = Promise.resolve();
-      list.forEach(function (item) {
-        chain = chain.then(function () {
+      flushInFlight = list.reduce(function (chain, item) {
+        return chain.then(function () {
           return apiFetch('/api/orders', {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'idempotency-key': item.key },
             body: JSON.stringify(item.payload)
-          }).then(function () {
+          }, 1, 1).then(function () {
             sent++;
             writePending(readPending().filter(function (x) { return x.key !== item.key; }));
-          }).catch(function () {});
+          }).catch(function () {
+            var attempts = (item.attempts || 0) + 1;
+            if (attempts >= PENDING_MAX_ATTEMPTS) {
+              writePending(readPending().filter(function (x) { return x.key !== item.key; }));
+              console.warn('Dropping pending order after ' + attempts + ' attempts:', item.key);
+            } else {
+              writePending(readPending().map(function (x) {
+                return x.key === item.key ? Object.assign({}, x, { attempts: attempts }) : x;
+              }));
+            }
+          });
         });
+      }, Promise.resolve()).then(function () {
+        flushInFlight = null;
+        return sent;
+      }, function (err) {
+        flushInFlight = null;
+        throw err;
       });
-      return chain.then(function () { return sent; });
+      return flushInFlight;
     },
     pendingCount: function () { return readPending().length; },
     mode: function () { return TRANSPORT.mode; },
@@ -651,8 +685,11 @@
           write(db);
         }));
       }
-      return Promise.all(jobs).catch(function (err) {
+      return Promise.all(jobs).then(function () {
+        return true;
+      }, function (err) {
         console.error('refresh', err);
+        return false;
       });
     },
 

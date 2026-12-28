@@ -47,9 +47,17 @@
       var raw = localStorage.getItem(CART_KEY);
       if (raw) { var c = JSON.parse(raw); if (c && Array.isArray(c.items)) return c; }
     } catch (e) {}
-    return { items: [], waterDismissed: false };
+    return { items: [], waterDismissed: false, orderKey: null, orderFingerprint: null };
   }
   function saveCart() { try { localStorage.setItem(CART_KEY, JSON.stringify(cart)); } catch (e) {} }
+
+  function newIdempotencyKey() {
+    if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    return 'k-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+  function cartFingerprint(ls) {
+    return table + '|' + ls.map(function (l) { return l.id + ':' + l.qty; }).sort().join('|');
+  }
 
   function lines() {
     return cart.items.map(function (l) {
@@ -861,12 +869,22 @@
     if (sending) return;
     sending = true;
     var ls = lines();
+    var fingerprint = cartFingerprint(ls);
+    // Reuse one idempotency key for retries of the exact same cart. If the
+    // guest edits the cart, a new key is generated so the new items are not
+    // collapsed into the old order.
+    if (!cart.orderKey || cart.orderFingerprint !== fingerprint) {
+      cart.orderKey = newIdempotencyKey();
+      cart.orderFingerprint = fingerprint;
+      saveCart();
+    }
     var btn = $('#placeOrder');
     if (btn) { btn.disabled = true; btn.textContent = 'Sending to kitchen…'; }
 
     var payload = {
       table: table,
       type: 'order',
+      idempotencyKey: cart.orderKey,
       items: ls.map(function (l) { return { itemId: l.id, name: l.name, price: l.price, qty: l.qty }; })
     };
 
@@ -880,7 +898,7 @@
       });
       // once the guest has ordered water (or declined it), stop asking on later orders
       var askedWater = cart.waterDismissed || ls.some(function (l) { return l.water; });
-      cart = { items: [], waterDismissed: askedWater };
+      cart = { items: [], waterDismissed: askedWater, orderKey: null, orderFingerprint: null };
       waterNudge = false;
       saveCart();
       closeAllSheets();
@@ -1141,6 +1159,21 @@
     }, { passive: true });
   }
 
+  /* ---------- server refresh with backoff ---------- */
+  var refreshTimer = null;
+  var refreshFailures = 0;
+
+  function scheduleRefresh() {
+    if (refreshTimer) clearTimeout(refreshTimer);
+    var delay = refreshFailures === 0 ? 60000 : Math.min(300000, 15000 * Math.pow(2, refreshFailures));
+    refreshTimer = setTimeout(function () {
+      Omni.refresh(false).then(function (ok) {
+        refreshFailures = ok ? 0 : refreshFailures + 1;
+        scheduleRefresh();
+      });
+    }, delay);
+  }
+
   /* ---------- boot ---------- */
   function boot() {
     renderChrome();
@@ -1155,9 +1188,11 @@
     syncStickyTop();
     setTimeout(syncStickyTop, 300);
     if (Omni.mode() === 'api') {
-      Omni.refresh(false);
       Omni.flushPending();
-      setInterval(function () { Omni.refresh(false); }, 60000);
+      Omni.refresh(false).then(function (ok) {
+        refreshFailures = ok ? 0 : refreshFailures + 1;
+        scheduleRefresh();
+      });
     }
 
     Omni.on('menu', function () {
