@@ -1,8 +1,11 @@
 // ============================================================
-// /api/stats  — the four numbers the owner actually looks at
+// /api/stats  — the four numbers the owner actually looks at.
+// Reads the combined views (live orders + daily summaries), so reports
+// survive the 24-hour guest-order retention window.
 // ============================================================
 import { sql, restaurantId, json, BUSINESS_TZ } from './_db.js';
 import { requireRole } from './_auth.js';
+import { pruneIfDue } from './_retention.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
@@ -16,18 +19,29 @@ export default async function handler(req, res) {
     if (session.restaurantId && session.restaurantId !== rid) {
       return json(res, 403, { error: 'forbidden' });
     }
+    // Opportunistic retention: keep aggregates current even if the cron has
+    // not run yet. A cleanup failure must not hide the owner's reports.
+    try {
+      await pruneIfDue(rid);
+    } catch (err) {
+      console.error('stats retention', err);
+    }
+
     const tz = BUSINESS_TZ;
 
     const [today] = await sql`
-      select coalesce(sum(total), 0) as revenue, count(*) as orders
-      from orders
-      where restaurant_id = ${rid} and type = 'order' and status <> 'cancelled'
-        and business_date = (timezone(${tz}, now()))::date`;
+      select coalesce(sum(revenue), 0) as revenue,
+             coalesce(sum(order_count), 0) as orders
+      from v_daily_revenue
+      where restaurant_id = ${rid}
+        and day = (timezone(${tz}, now()))::date`;
     const [month] = await sql`
-      select coalesce(sum(total), 0) as revenue, count(*) as orders
-      from orders
-      where restaurant_id = ${rid} and type = 'order' and status <> 'cancelled'
-        and business_date >= date_trunc('month', (timezone(${tz}, now()))::date)::date`;
+      select coalesce(sum(revenue), 0) as revenue,
+             coalesce(sum(order_count), 0) as orders
+      from v_daily_revenue
+      where restaurant_id = ${rid}
+        and day >= date_trunc('month', (timezone(${tz}, now()))::date)::date
+        and day <= (timezone(${tz}, now()))::date`;
     const daily = await sql`
       select day, revenue, order_count from v_daily_revenue
       where restaurant_id = ${rid}

@@ -16,6 +16,18 @@ create table if not exists restaurants (
   tagline       text,
   logo_url      text,
   menu_base_url text,                          -- https://your-app.vercel.app/
+  phone         text,                          -- display phone, e.g. +91 75694 00040
+  whatsapp      text,                          -- digits only for wa.me links
+  address       text,
+  locality      text,
+  region        text,
+  postal_code   text,
+  country_code  text,
+  latitude      numeric(9,6),
+  longitude     numeric(9,6),
+  instagram_url text,
+  maps_url      text,
+  website_url   text,
   created_at    timestamptz not null default now()
 );
 
@@ -92,12 +104,36 @@ create table if not exists order_items (
   qty            int not null check (qty > 0)
 );
 
+-- Individual orders are retained for 24 hours only. Older non-cancelled food
+-- orders are rolled into one aggregate row per business day before deletion,
+-- so owner reports keep daily totals without keeping guest order data.
+create table if not exists daily_summaries (
+  restaurant_id int not null references restaurants(id) on delete cascade,
+  business_date date not null,
+  order_count   int not null default 0,
+  revenue       numeric(12,2) not null default 0,
+  updated_at    timestamptz not null default now(),
+  primary key (restaurant_id, business_date)
+);
+
 -- ------------------------------------------------------------
 -- 2. Idempotent upgrades (BEFORE indexes, views and seeds)
 -- ------------------------------------------------------------
 alter table restaurants add column if not exists tagline text;
 alter table restaurants add column if not exists logo_url text;
 alter table restaurants add column if not exists menu_base_url text;
+alter table restaurants add column if not exists phone text;
+alter table restaurants add column if not exists whatsapp text;
+alter table restaurants add column if not exists address text;
+alter table restaurants add column if not exists locality text;
+alter table restaurants add column if not exists region text;
+alter table restaurants add column if not exists postal_code text;
+alter table restaurants add column if not exists country_code text;
+alter table restaurants add column if not exists latitude numeric(9,6);
+alter table restaurants add column if not exists longitude numeric(9,6);
+alter table restaurants add column if not exists instagram_url text;
+alter table restaurants add column if not exists maps_url text;
+alter table restaurants add column if not exists website_url text;
 alter table restaurants add column if not exists created_at timestamptz not null default now();
 
 alter table dining_tables add column if not exists seats int not null default 4;
@@ -151,23 +187,35 @@ create index if not exists idx_menu_items_category on menu_items (restaurant_id,
 
 -- ------------------------------------------------------------
 -- 4. Business metrics (business-day aware, no analytics warehouse)
+--    Live orders (<24h) + rolled-up daily summaries (>24h).
 -- ------------------------------------------------------------
 create or replace view v_daily_revenue as
 select restaurant_id,
-       business_date as day,
-       sum(total)   as revenue,
-       count(*)     as order_count
-from orders
-where type = 'order' and status <> 'cancelled'
-group by 1, 2;
+       day,
+       sum(revenue) as revenue,
+       sum(order_count)::bigint as order_count
+from (
+  select restaurant_id,
+         business_date as day,
+         total as revenue,
+         1::bigint as order_count
+  from orders
+  where type = 'order' and status <> 'cancelled'
+  union all
+  select restaurant_id,
+         business_date as day,
+         revenue,
+         order_count::bigint as order_count
+  from daily_summaries
+) sales
+group by restaurant_id, day;
 
 create or replace view v_monthly_revenue as
 select restaurant_id,
-       date_trunc('month', business_date)::date as month,
-       sum(total)   as revenue,
-       count(*)     as order_count
-from orders
-where type = 'order' and status <> 'cancelled'
+       date_trunc('month', day)::date as month,
+       sum(revenue) as revenue,
+       sum(order_count)::bigint as order_count
+from v_daily_revenue
 group by 1, 2;
 
 -- ------------------------------------------------------------
@@ -175,14 +223,43 @@ group by 1, 2;
 --      node -e "console.log(require('bcryptjs').hashSync('your-password', 10))"
 --    and insert into staff_users with role staff / owner.)
 -- ------------------------------------------------------------
-insert into restaurants (slug, name, tagline, menu_base_url)
-values ('menudemo', 'Mid-Land Restaurant', 'Kodad · Hyderabad–Vijayawada Highway', 'https://omni-sitee.vercel.app/')
+insert into restaurants (
+  slug, name, tagline, menu_base_url,
+  phone, whatsapp, address, locality, region, postal_code, country_code,
+  latitude, longitude, instagram_url, maps_url, website_url
+)
+values (
+  'menudemo', 'Mid-Land Restaurant', 'Kodad | Hyderabad-Vijayawada Highway', 'https://menudemo-one.vercel.app/',
+  '+91 75694 00040', '917569400040',
+  'Dwaraka Nagar, Kodad, Telangana 508233, India', 'Kodad', 'Telangana', '508233', 'IN',
+  17.0153175, 79.9277902,
+  'https://instagram.com/dineinmidland',
+  'https://www.google.com/maps/search/?api=1&query=Mid-Land+Restaurant+Kodad+Telangana',
+  'https://midlandrestaurant.in/'
+)
 on conflict (slug) do nothing;
 
 update restaurants
-   set menu_base_url = 'https://omni-sitee.vercel.app/'
+   set menu_base_url = 'https://menudemo-one.vercel.app/'
  where slug = 'menudemo'
    and menu_base_url = 'https://mid-land-menu.vercel.app/';
+
+-- Verified online listing details for the Kodad restaurant. Existing values
+-- set deliberately by an operator are kept.
+update restaurants
+   set phone = coalesce(nullif(phone, ''), '+91 75694 00040'),
+       whatsapp = coalesce(nullif(whatsapp, ''), '917569400040'),
+       address = coalesce(nullif(address, ''), 'Dwaraka Nagar, Kodad, Telangana 508233, India'),
+       locality = coalesce(nullif(locality, ''), 'Kodad'),
+       region = coalesce(nullif(region, ''), 'Telangana'),
+       postal_code = coalesce(nullif(postal_code, ''), '508233'),
+       country_code = coalesce(nullif(country_code, ''), 'IN'),
+       latitude = coalesce(latitude, 17.0153175),
+       longitude = coalesce(longitude, 79.9277902),
+       instagram_url = coalesce(nullif(instagram_url, ''), 'https://instagram.com/dineinmidland'),
+       maps_url = coalesce(nullif(maps_url, ''), 'https://www.google.com/maps/search/?api=1&query=Mid-Land+Restaurant+Kodad+Telangana'),
+       website_url = coalesce(nullif(website_url, ''), 'https://midlandrestaurant.in/')
+ where slug = 'menudemo';
 
 -- 16 tables with QR tokens (idempotent; safe to re-run)
 insert into dining_tables (restaurant_id, table_no, seats, qr_token)

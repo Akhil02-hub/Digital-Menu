@@ -9,6 +9,7 @@ import { sql, restaurantId, json, BUSINESS_TZ } from './_db.js';
 import { requireRole } from './_auth.js';
 import { notify } from './_ntfy.js';
 import { parseBody, queryOf, headerOf, normalizeTableNo, roundMoney } from './_http.js';
+import { pruneIfDue } from './_retention.js';
 
 const GST_RATE = 5;
 const MAX_ITEMS = 50;
@@ -164,6 +165,12 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const q = queryOf(req);
       const session = requireRole(req, ['staff', 'owner']);
+      // Opportunistic cleanup; reads still work if cleanup is temporarily unavailable.
+      try {
+        await pruneIfDue(rid);
+      } catch (err) {
+        console.error('orders retention', err);
+      }
       if (session && session.restaurantId && session.restaurantId !== rid) {
         return json(res, 403, { error: 'forbidden' });
       }

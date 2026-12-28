@@ -101,7 +101,10 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET') {
       const [restaurant] = await sql`
-        select slug, name, tagline, logo_url, menu_base_url from restaurants where id = ${rid} limit 1`;
+        select slug, name, tagline, logo_url, menu_base_url,
+               phone, whatsapp, address, locality, region, postal_code, country_code,
+               latitude, longitude, instagram_url, maps_url, website_url
+        from restaurants where id = ${rid} limit 1`;
       const cats = await sql`
         select id, name from categories where restaurant_id = ${rid} order by sort_order, id`;
       const items = await sql`
@@ -116,7 +119,22 @@ export default async function handler(req, res) {
           name: restaurant.name,
           tagline: restaurant.tagline,
           logoUrl: restaurant.logo_url,
-          menuBaseUrl
+          menuBaseUrl,
+          phone: restaurant.phone || null,
+          whatsapp: restaurant.whatsapp || null,
+          address: restaurant.address || null,
+          locality: restaurant.locality || null,
+          region: restaurant.region || null,
+          postalCode: restaurant.postal_code || null,
+          countryCode: restaurant.country_code || null,
+          geo: (restaurant.latitude != null && restaurant.longitude != null && Number.isFinite(Number(restaurant.latitude)) && Number.isFinite(Number(restaurant.longitude)))
+            ? { lat: Number(restaurant.latitude), lng: Number(restaurant.longitude) }
+            : null,
+          links: {
+            instagram: restaurant.instagram_url || null,
+            maps: restaurant.maps_url || null,
+            website: restaurant.website_url || null
+          }
         } : null,
         settings: { taxRate: 5, taxInclusive: true, menuBaseUrl }
       };

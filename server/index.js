@@ -11,7 +11,8 @@
  *   GET    /api/orders               staff/owner board; public with ?table=
  *   POST   /api/orders               customer checkout (validated, idempotent)
  *   PATCH  /api/orders[/:id]         staff/owner status transition
- *   GET    /api/stats                owner metrics
+ *   GET    /api/stats                owner metrics (24h live orders + daily summaries)
+ *   GET    /api/cron/cleanup         prune orders older than 24h (CRON_SECRET)
  *   GET    /api/auth                 session state
  *   POST   /api/auth                 staff / owner login (env password or bcrypt hash)
  *   DELETE /api/auth                 logout
@@ -31,6 +32,8 @@ const INFLIGHT_MAX = Number(process.env.INFLIGHT_MAX || 4000);
 const TABLE_BUCKET = Number(process.env.TABLE_RATE || 60);      // orders/sec/table
 const TABLE_BURST = Number(process.env.TABLE_BURST || 120);
 const GST_RATE = 5;
+const ORDER_RETENTION_HOURS = 24;
+const ORDER_RETENTION_MS = ORDER_RETENTION_HOURS * 60 * 60 * 1000;
 const TZ_OFFSET_MIN = 330;                                       // Asia/Kolkata (UTC+5:30, no DST)
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const SESSION_SECRET = (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16)
@@ -82,6 +85,19 @@ let nextMenuId = MENU.reduce((a, m) => Math.max(a, m.id), 0) + 1;
 const RESTAURANT = {
   slug: process.env.RESTAURANT_SLUG || 'menudemo',
   name: 'Mid-Land Restaurant',
+  phone: '+91 75694 00040',
+  whatsapp: '917569400040',
+  address: 'Dwaraka Nagar, Kodad, Telangana 508233, India',
+  locality: 'Kodad',
+  region: 'Telangana',
+  postalCode: '508233',
+  countryCode: 'IN',
+  geo: { lat: 17.0153175, lng: 79.9277902 },
+  links: {
+    instagram: 'https://instagram.com/dineinmidland',
+    maps: 'https://www.google.com/maps/search/?api=1&query=Mid-Land+Restaurant+Kodad+Telangana',
+    website: 'https://midlandrestaurant.in/'
+  },
   tagline: 'Kodad · Hyderabad–Vijayawada Highway',
   logoUrl: null,
   menuBaseUrl: process.env.MENU_BASE_URL || 'https://omni-sitee.vercel.app/'
@@ -100,10 +116,11 @@ const orders = new Map();
 const orderHashes = new Map();       // order id -> request hash
 const idempotency = new Map();       // key -> order id
 const tableBuckets = new Map();      // table -> { tokens, ts }
+const dailySummaries = new Map();    // business date ('YYYY-MM-DD') -> { order_count, revenue }
 let codeDate = '';
 let codeSeq = 0;
 let orderCounter = 0;
-const metrics = { requests: 0, orders: 0, water: 0, bill: 0, rejected: 0, dupes: 0, throttled: 0, inflight: 0, errors: 0 };
+const metrics = { requests: 0, orders: 0, water: 0, bill: 0, rejected: 0, dupes: 0, throttled: 0, pruned: 0, summarized: 0, inflight: 0, errors: 0 };
 
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
@@ -111,6 +128,44 @@ const metrics = { requests: 0, orders: 0, water: 0, bill: 0, rejected: 0, dupes:
 const now = () => Date.now();
 const roundMoney = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const businessDate = ms => new Date(ms + TZ_OFFSET_MIN * 60000).toISOString().slice(0, 10);
+
+/**
+ * Retention: roll food orders older than 24 hours into one daily summary row
+ * (orders + revenue) and delete the guest-level order records.
+ */
+function pruneOldOrders(nowMs = Date.now()) {
+  const cutoff = nowMs - ORDER_RETENTION_MS;
+  const touchedDays = new Set();
+  let deletedOrders = 0, summarizedOrders = 0, summarizedRevenue = 0;
+  for (const [id, o] of Array.from(orders.entries())) {
+    if (o.createdAt >= cutoff) continue;
+    orders.delete(id);
+    orderHashes.delete(id);
+    for (const [key, orderId] of Array.from(idempotency.entries())) {
+      if (orderId === id) idempotency.delete(key);
+    }
+    deletedOrders++;
+    if (o.type === 'order' && o.status !== 'cancelled') {
+      const day = businessDate(o.createdAt);
+      const row = dailySummaries.get(day) || { order_count: 0, revenue: 0 };
+      row.order_count += 1;
+      row.revenue = roundMoney(row.revenue + o.total);
+      dailySummaries.set(day, row);
+      touchedDays.add(day);
+      summarizedOrders++;
+      summarizedRevenue = roundMoney(summarizedRevenue + o.total);
+    }
+  }
+  metrics.pruned += deletedOrders;
+  metrics.summarized += summarizedOrders;
+  return { deletedOrders, summarizedOrders, summarizedRevenue, summaryDays: touchedDays.size };
+}
+
+function sameSecret(a, b) {
+  const left = Buffer.from(String(a || ''));
+  const right = Buffer.from(String(b || ''));
+  return left.length === right.length && left.length > 0 && crypto.timingSafeEqual(left, right);
+}
 
 const json = (res, status, body, headers = {}) => {
   const raw = Buffer.from(JSON.stringify(body));
@@ -403,8 +458,30 @@ async function handle(req, res) {
     return json(res, 200, {
       ...metrics,
       ordersStored: orders.size,
+      summaryDays: dailySummaries.size,
       memMB: Math.round(process.memoryUsage().rss / 1048576),
       uptime: Math.round(process.uptime())
+    });
+  }
+
+  /* ---------------- scheduled retention cleanup ---------------- */
+  if (path === '/api/cron/cleanup') {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      return json(res, 405, { error: 'method not allowed' }, { allow: 'GET, POST' });
+    }
+    const secret = process.env.CRON_SECRET || '';
+    if (secret.length < 8) return json(res, 503, { error: 'cron is not configured' });
+    const auth = String(req.headers.authorization || '');
+    const bearer = /^Bearer\s+/i.test(auth) ? auth.replace(/^Bearer\s+/i, '').trim() : '';
+    const provided = bearer || String(req.headers['x-cron-secret'] || '');
+    if (!sameSecret(provided, secret)) return json(res, 401, { error: 'unauthorised' });
+    const result = pruneOldOrders();
+    return json(res, 200, {
+      ok: true,
+      retentionHours: ORDER_RETENTION_HOURS,
+      restaurants: 1,
+      ...result,
+      results: [{ restaurantId: 1, ...result }]
     });
   }
 
@@ -600,6 +677,7 @@ async function handle(req, res) {
 
   /* ---------------- orders: GET ---------------- */
   if (path === '/api/orders' && req.method === 'GET') {
+    pruneOldOrders();
     const session = requireRole(req, ['staff', 'owner']);
     const rawTable = url.searchParams.get('table');
     let tableNo = null;
@@ -761,6 +839,7 @@ async function handle(req, res) {
   if (path === '/api/stats' && req.method === 'GET') {
     const session = requireRole(req, ['owner']);
     if (!session) return json(res, 401, { error: 'unauthorised' });
+    pruneOldOrders();
     const ts = now();
     const istNow = new Date(ts + TZ_OFFSET_MIN * 60000);
     const todayStr = istNow.toISOString().slice(0, 10);
@@ -790,6 +869,23 @@ async function handle(req, res) {
         const key = mon + '-01';
         const row = monthly.get(key) || { month: key, revenue: 0, order_count: 0 };
         row.revenue = roundMoney(row.revenue + o.total); row.order_count++;
+        monthly.set(key, row);
+      }
+    }
+    // Historical days come from the 24h retention roll-up (daily_summaries).
+    for (const [day, sum] of dailySummaries) {
+      const mon = day.slice(0, 7);
+      if (day === todayStr) { todayRevenue += sum.revenue; todayOrders += sum.order_count; }
+      if (mon === monthPrefix) { monthRevenue += sum.revenue; monthOrders += sum.order_count; }
+      if (dayKeys.has(day)) {
+        const row = daily.get(day) || { day, revenue: 0, order_count: 0 };
+        row.revenue = roundMoney(row.revenue + sum.revenue); row.order_count += sum.order_count;
+        daily.set(day, row);
+      }
+      if (monthKeys.has(mon)) {
+        const key = mon + '-01';
+        const row = monthly.get(key) || { month: key, revenue: 0, order_count: 0 };
+        row.revenue = roundMoney(row.revenue + sum.revenue); row.order_count += sum.order_count;
         monthly.set(key, row);
       }
     }
@@ -841,7 +937,7 @@ function corsHeaders(req) {
     'access-control-allow-origin': origin,
     'access-control-allow-credentials': 'true',
     'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-    'access-control-allow-headers': 'content-type, idempotency-key',
+    'access-control-allow-headers': 'content-type, idempotency-key, authorization, x-cron-secret',
     'access-control-expose-headers': 'etag, retry-after',
     'access-control-max-age': '600',
     vary: 'Origin'
@@ -892,4 +988,4 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Omni API on http://0.0.0.0:${PORT}  (inflight cap ${INFLIGHT_MAX}, per-table ${TABLE_BUCKET}/s burst ${TABLE_BURST})`);
 });
 
-export { server, orders, metrics };
+export { server, orders, metrics, dailySummaries, pruneOldOrders };
