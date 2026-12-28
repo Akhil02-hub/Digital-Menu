@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -1398,7 +1398,7 @@ html.has-depth .hero__body{will-change:transform}
         <span class="brand-logo" id="brandLogo" aria-hidden="true"></span>
         <span class="h-brand__text">
           <span class="h-brand__name" id="brandName">Mid-Land Restaurant</span>
-          <span class="h-brand__sub" id="brandSub">Table <b>04</b></span>
+          <span class="h-brand__sub" id="brandSub">Scan the table QR to start</span>
         </span>
       </button>
 
@@ -1498,14 +1498,14 @@ html.has-depth .hero__body{will-change:transform}
 </button>
 
 <!-- cart sheet -->
-<div class="sheet" id="cartSheet" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
+<div class="sheet" id="cartSheet" role="dialog" aria-modal="true" aria-labelledby="cartTitle" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
     <div class="sheet__head">
       <div>
         <h2 class="sheet__title" id="cartTitle">Your order</h2>
-        <div class="sheet__sub" id="cartSub">Table 04 · sent straight to the kitchen</div>
+        <div class="sheet__sub" id="cartSub">Sent straight to the kitchen</div>
       </div>
       <button class="sheet__close" data-close-sheet="cartSheet" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -1517,14 +1517,14 @@ html.has-depth .hero__body{will-change:transform}
 </div>
 
 <!-- bill sheet (live) -->
-<div class="sheet" id="billSheet" role="dialog" aria-modal="true" aria-labelledby="billTitle">
+<div class="sheet" id="billSheet" role="dialog" aria-modal="true" aria-labelledby="billTitle" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
     <div class="sheet__head">
       <div>
         <h2 class="sheet__title" id="billTitle">Your bill</h2>
-        <div class="sheet__sub" id="billSub">Live running total · Table 04</div>
+        <div class="sheet__sub" id="billSub">Live running total</div>
       </div>
       <button class="sheet__close" data-close-sheet="billSheet" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -1536,7 +1536,7 @@ html.has-depth .hero__body{will-change:transform}
 </div>
 
 <!-- food detail sheet (image expands out of the card) -->
-<div class="sheet sheet--item" id="itemSheet" role="dialog" aria-modal="true" aria-labelledby="itemName">
+<div class="sheet sheet--item" id="itemSheet" role="dialog" aria-modal="true" aria-labelledby="itemName" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
@@ -1552,7 +1552,7 @@ html.has-depth .hero__body{will-change:transform}
 </div>
 
 <!-- about / find us sheet -->
-<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
@@ -1621,6 +1621,45 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   var KEY = 'omni.menu.v3';
   var OPEN_BILL_WINDOW = 4 * 60 * 60 * 1000;   // a table's open bill = orders from the last 4 hours
   var CUR = '\u20B9';
+  var IST_OFFSET_MS = 330 * 60 * 1000;         // Asia/Kolkata, no DST
+
+  /* ---------- business-day helpers (Asia/Kolkata) ---------- */
+  function istParts(ms) {
+    var d = new Date((ms == null ? Date.now() : ms) + IST_OFFSET_MS);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() };
+  }
+  function dayKey(ms) {
+    var p = istParts(ms);
+    return p.y + '-' + ('0' + (p.m + 1)).slice(-2) + '-' + ('0' + p.d).slice(-2);
+  }
+  function dayStartMs(ms) {
+    var p = istParts(ms);
+    return Date.UTC(p.y, p.m, p.d) - IST_OFFSET_MS;
+  }
+  function monthKey(ms) {
+    var p = istParts(ms);
+    return p.y + '-' + ('0' + (p.m + 1)).slice(-2);
+  }
+  function safeHttpUrl(url) {
+    if (typeof url !== 'string') return '';
+    var raw = url.trim();
+    if (!raw) return '';
+    try {
+      var base = window.location && /^https?:/i.test(window.location.protocol) ? window.location.href : 'https://example.invalid/';
+      var u = new URL(raw, base);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      return u.href;
+    } catch (e) { return ''; }
+  }
+  function safeImageUrl(url) {
+    if (typeof url !== 'string') return '';
+    var raw = url.trim();
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return safeHttpUrl(raw);
+    if (/^data:image\/svg\+xml[;,]/i.test(raw)) return raw;
+    if (/^assets\//i.test(raw)) return raw;
+    return '';
+  }
 
   /* ---------- seed menu ---------- */
   /* Mid-Land Restaurant, Kodad — highway dine-in on the Hyderabad–Vijayawada road.
@@ -1680,16 +1719,44 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   // Menu prices are what the guest pays: 5 % GST is already inside them, so an
   // order total is simply the sum of the line prices. `taxPart()` recovers the
   // tax component for the owner's reports — it is never added on top again.
-  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://mid-land-menu.vercel.app/' };
+  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://omni-sitee.vercel.app/' };
   function taxPart(subtotal, rate) {
     var r = Number(rate == null ? SETTINGS.taxRate : rate) || 0;
     return Math.round((subtotal * r) / (100 + r));
   }
 
   /* ---------- storage ---------- */
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function defaultRestaurant() {
+    var r = clone(RESTAURANT);
+    return r;
+  }
+  function defaultSettings() {
+    var s = clone(SETTINGS);
+    return s;
+  }
+  function blankApiState() {
+    return {
+      monthHistory: {},
+      restaurant: defaultRestaurant(),
+      settings: defaultSettings(),
+      categories: [],
+      items: [],
+      tables: [],
+      orders: [],
+      notifications: [],
+      counter: 1
+    };
+  }
   var memory = null;
+  function isApiMode() { return TRANSPORT.mode === 'api'; }
   function read() {
     if (memory) return memory;
+    if (isApiMode()) {
+      // Never mix local demo history into the real API build.
+      memory = blankApiState();
+      return memory;
+    }
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) { memory = JSON.parse(raw); return memory; }
@@ -1700,7 +1767,9 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
   function write(db) {
     memory = db;
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    if (!isApiMode()) {
+      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    }
     emit('change', db);
   }
 
@@ -1802,7 +1871,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     for (var m = 5; m >= 3; m--) {
       var ms = new Date(today.getFullYear(), today.getMonth() - m, 1);
       var base = 505000 + (5 - m) * 27000 + Math.round(r() * 22000);
-      monthHistory[ms.getFullYear() + '-' + (ms.getMonth() + 1)] = {
+      monthHistory[ms.getFullYear() + '-' + ('0' + (ms.getMonth() + 1)).slice(-2)] = {
         revenue: base,
         orders: Math.round(base / (520 + r() * 90))
       };
@@ -1833,13 +1902,22 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
 
   /* ---------- helpers ---------- */
   function money(n) {
-    var v = Math.round(Number(n) || 0);
-    return CUR + v.toLocaleString('en-IN');
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    var opts = Number.isInteger(v)
+      ? { maximumFractionDigits: 0 }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    return CUR + v.toLocaleString('en-IN', opts);
   }
   function itemImage(item) {
     if (!item) return '';
-    if (item.image) return item.image;
-    return (window.FOOD_IMAGES && window.FOOD_IMAGES[item.img]) || '';
+    if (item.image) {
+      var safe = safeImageUrl(item.image);
+      if (safe) return safe;
+    }
+    var img = (window.FOOD_IMAGES && item.img && window.FOOD_IMAGES[item.img]) || '';
+    if (img && /^data:image\/svg\+xml[;,]/i.test(img)) return img;
+    if (img && safeImageUrl(img)) return safeImageUrl(img);
+    return fallbackSVG();
   }
   function fallbackSVG() {
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -1848,9 +1926,8 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
   function todayStats() {
     var db = read();
-    var start = new Date(); start.setHours(0, 0, 0, 0);
-    var s = start.getTime();
-    var todays = db.orders.filter(function (o) { return o.type === 'order' && o.createdAt >= s; });
+    var s = dayStartMs();
+    var todays = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled' && o.createdAt >= s; });
     var revenue = todays.reduce(function (a, o) { return a + o.total; }, 0);
     return { revenue: revenue, count: todays.length, orders: todays };
   }
@@ -1895,6 +1972,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   function mapApiItem(i) {
     var seed = SEED_ITEMS.filter(function (s) { return s.name === i.name; })[0];
     var rawCat = i.category_id != null ? i.category_id : i.category;
+    var image = safeImageUrl(i.image_url || i.image || '');
     return {
       id: i.id,
       name: i.name,
@@ -1902,7 +1980,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       price: Number(i.price) || 0,
       category: rawCat == null ? '' : String(rawCat),
       img: seed ? seed.img : i.img,
-      image: i.image_url || i.image || '',
+      image: image,
       veg: i.is_veg != null ? !!i.is_veg : (i.veg !== false),
       available: i.is_available != null ? !!i.is_available : (i.available !== false),
       water: i.is_water != null ? !!i.is_water : !!i.water,
@@ -1930,57 +2008,82 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   var PENDING_KEY = 'omni.pending.v1';
   var PENDING_MAX_ATTEMPTS = 5;
   var PENDING_MAX_AGE = 12 * 60 * 60 * 1000;
+  var PENDING_MAX_ENTRIES = 20;
   var flushInFlight = null;
+  var lastApiError = null;
+  var droppedPending = [];
 
   function uuid() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
     return 'k-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
+  function isRetryableError(err) {
+    if (!err) return true;
+    if (err.status === undefined || err.status === null) return true;
+    return err.status === 408 || err.status === 429 || err.status >= 500;
+  }
 
-  /** fetch with a hard timeout and exponential backoff on 429/5xx/network */
-  function apiFetch(path, options, attempt) {
+  /** fetch with a hard timeout and exponential backoff on 429/5xx/network.
+   *  Never silently switches the app to demo mode: in API mode the UI must
+   *  surface outages instead of showing fake seeded orders. */
+  function apiFetch(path, options, attempt, maxAttempts) {
     attempt = attempt || 1;
+    maxAttempts = maxAttempts || TRANSPORT.attempts;
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TRANSPORT.timeout);
-    var opts = Object.assign({}, options);
+    var opts = Object.assign({ credentials: 'same-origin' }, options);
     if (ctrl) opts.signal = ctrl.signal;
 
     return fetch(TRANSPORT.base + path, opts).then(function (res) {
       clearTimeout(timer);
-      if (res.ok) return res.json();
+      if (res.ok) {
+        lastApiError = null;
+        return res.json().catch(function () { return null; });
+      }
       var retryable = res.status === 429 || res.status === 408 || res.status >= 500;
       var err = new Error('HTTP ' + res.status);
       err.status = res.status;
       err.retryable = retryable;
+      if (res.status === 401 && path.indexOf('/api/auth') !== 0) emit('unauthorized', path);
       throw err;
     }).catch(function (err) {
       clearTimeout(timer);
-      var canRetry = attempt < TRANSPORT.attempts && (err.retryable !== false);
+      lastApiError = err;
+      var canRetry = attempt < maxAttempts && err.retryable !== false && isRetryableError(err);
       if (!canRetry) throw err;
       var wait = 250 * Math.pow(2, attempt - 1) + Math.random() * 120;
       return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
-        return apiFetch(path, options, attempt + 1);
+        return apiFetch(path, options, attempt + 1, maxAttempts);
       });
     });
   }
 
   function readPending() {
-    try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch (e) { return []; }
+    try {
+      var list = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
   }
   function writePending(list) {
-    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-20))); } catch (e) {}
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-PENDING_MAX_ENTRIES))); } catch (e) {}
+  }
+  function pendingSlot(item) {
+    return String((item.payload && item.payload.table) || '') + '|' + String((item.payload && item.payload.type) || 'order');
   }
   function queuePending(payload, key) {
-    var list = readPending().filter(function (x) { return x.key !== key; });
+    var list = readPending();
+    var slot = pendingSlot({ payload: payload });
+    // A newer checkout for the same table/type supersedes older unsent ones.
+    list = list.filter(function (x) { return x.key !== key && pendingSlot(x) !== slot; });
     list.push({ key: key, payload: payload, at: Date.now(), attempts: 0 });
-    writePending(list.slice(-20));
+    writePending(list);
   }
-  function prunePending(list) {
-    var now = Date.now();
-    return list.filter(function (x) {
-      var attempts = x.attempts || 0;
-      return attempts < PENDING_MAX_ATTEMPTS && (now - (x.at || 0)) < PENDING_MAX_AGE;
-    });
+  function dropPendingItem(item, reason) {
+    writePending(readPending().filter(function (x) { return x.key !== item.key; }));
+    var dropped = { key: item.key, table: item.payload && item.payload.table, type: item.payload && item.payload.type, reason: reason, at: Date.now() };
+    droppedPending.push(dropped);
+    droppedPending = droppedPending.slice(-10);
+    emit('pendingDropped', dropped);
   }
 
   /* ---------- public API ---------- */
@@ -2005,6 +2108,38 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     saveItem: function (patch) {
       var db = read();
       var isNew = !patch.id;
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(patch.category)) || Number(patch.category) <= 0) {
+          return Promise.reject(new Error('Choose a menu category'));
+        }
+        var payload = {
+          name: String(patch.name || '').trim(),
+          description: patch.desc != null ? String(patch.desc) : '',
+          price: Number(patch.price),
+          categoryId: Number(patch.category),
+          imageUrl: patch.image ? String(patch.image).trim() : null,
+          isVeg: patch.veg !== false,
+          isAvailable: patch.available !== false,
+          tag: patch.tag ? String(patch.tag) : null
+        };
+        if (typeof patch.water !== 'undefined') payload.isWater = !!patch.water;
+        if (!isNew && !patch.tag) {
+          var current = db.items.filter(function (x) { return String(x.id) === String(patch.id); })[0];
+          if (current && current.tag) payload.tag = current.tag;
+        }
+        var opts;
+        if (isNew) {
+          opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
+        } else {
+          opts = { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: Number(patch.id) }, payload)) };
+        }
+        return apiFetch('/api/menu', opts, 1, isNew ? 1 : 2).then(function (res) {
+          return Omni.refresh(false).then(function () {
+            var saved = res && res.item ? mapApiItem(res.item) : null;
+            return Object.assign({}, patch, saved || {});
+          });
+        });
+      }
       if (!isNew) {
         db.items = db.items.map(function (x) { return String(x.id) === String(patch.id) ? Object.assign({}, x, patch) : x; });
       } else {
@@ -2012,60 +2147,59 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         db.items.push(patch);
       }
       write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api') {
-        var payload = {
-          name: patch.name,
-          description: patch.desc != null ? patch.desc : '',
-          price: Number(patch.price) || 0,
-          categoryId: Number(patch.category) || null,
-          imageUrl: patch.image ? patch.image : null,
-          isVeg: patch.veg !== false,
-          isAvailable: patch.available !== false,
-          tag: patch.tag || null
-        };
-        var opts;
-        if (isNew) {
-          opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
-        } else {
-          opts = { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: Number(patch.id) }, payload)) };
-        }
-        apiFetch('/api/menu', opts).then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('saveItem', err); Omni.refresh(false); });
-      }
       return patch;
     },
     deleteItem: function (id) {
       var db = read();
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(id))) return Promise.reject(new Error('Bad item id'));
+        return apiFetch('/api/menu?id=' + encodeURIComponent(id), { method: 'DELETE' }, 1, 2).then(function () {
+          return Omni.refresh(false);
+        });
+      }
       db.items = db.items.filter(function (x) { return String(x.id) !== String(id); });
       write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api' && Number.isFinite(Number(id))) {
-        apiFetch('/api/menu?id=' + encodeURIComponent(id), { method: 'DELETE' })
-          .then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('deleteItem', err); Omni.refresh(false); });
-      }
+      return true;
     },
     setAvailability: function (id, available) {
       var db = read();
-      db.items = db.items.map(function (x) { return String(x.id) === String(id) ? Object.assign({}, x, { available: !!available }) : x; });
-      write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api' && Number.isFinite(Number(id))) {
-        apiFetch('/api/menu', {
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(id))) return Promise.reject(new Error('Bad item id'));
+        return apiFetch('/api/menu', {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: Number(id), isAvailable: !!available })
-        }).then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('setAvailability', err); Omni.refresh(false); });
+        }, 1, 2).then(function () { return Omni.refresh(false); });
       }
+      db.items = db.items.map(function (x) { return String(x.id) === String(id) ? Object.assign({}, x, { available: !!available }) : x; });
+      write(db); emit('menu', db.items);
+      return true;
     },
 
-    addTable: function (num) {
+    addTable: function (num, seats) {
       var db = read();
       var digits = String(num == null ? '' : num).replace(/\D/g, '');
       var n = Number(digits);
       if (!digits || !Number.isFinite(n) || n < 1 || n > 99) return null;
       var t = ('0' + n).slice(-2);
       if (db.tables.some(function (x) { return x.table === t; })) return null;
-      db.tables.push({ table: t, seats: 4 });
+      if (TRANSPORT.mode === 'api') {
+        return apiFetch('/api/tables', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ table: t, seats: Number(seats) || 4 })
+        }, 1, 1).then(function (res) {
+          var row = (res && res.table) || { table: t, seats: Number(seats) || 4 };
+          db.tables.push({ table: String(row.table), seats: Number(row.seats) || 4 });
+          db.tables.sort(function (a, b) { return a.table.localeCompare(b.table); });
+          write(db); emit('menu', db.items);
+          return t;
+        }).catch(function (err) {
+          if (err && err.status === 409) return null;
+          throw err;
+        });
+      }
+      db.tables.push({ table: t, seats: Number(seats) || 4 });
       db.tables.sort(function (a, b) { return a.table.localeCompare(b.table); });
       write(db); emit('menu', db.items);
       return t;
@@ -2075,9 +2209,12 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       return read().orders.slice().sort(function (a, b) { return b.createdAt - a.createdAt; });
     },
     ordersForTable: function (table, sinceMs) {
-      var since = sinceMs || 0;
+      var since = Number(sinceMs) || 0;
+      var t = String(table);
       return read().orders
-        .filter(function (o) { return o.table === table && o.type === 'order' && o.createdAt >= since; })
+        .filter(function (o) {
+          return String(o.table) === t && o.type === 'order' && o.status !== 'cancelled' && o.createdAt >= since;
+        })
         .sort(function (a, b) { return a.createdAt - b.createdAt; });
     },
     openRequests: function (table) {
@@ -2107,12 +2244,15 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           .sort(function (a, b) { return a.createdAt - b.createdAt; });
       };
       if (TRANSPORT.mode === 'api') {
-        return apiFetch('/api/orders?table=' + encodeURIComponent(t) + '&limit=' + (limit || 50))
-          .then(function (res) {
-            var rows = (res.orders || res.items || []).map(normalizeOrder).filter(Boolean);
-            tableCache[t] = rows;
-            return keep(rows);
-          });
+        // `since` is explicit so a visit that started before midnight keeps its
+        // earlier orders on the bill instead of resetting at the business day.
+        var url = '/api/orders?table=' + encodeURIComponent(t) + '&limit=' + (limit || 50) +
+          '&since=' + encodeURIComponent(Math.floor(since));
+        return apiFetch(url).then(function (res) {
+          var rows = (res.orders || res.items || []).map(normalizeOrder).filter(Boolean);
+          tableCache[t] = rows;
+          return keep(rows);
+        });
       }
       return Promise.resolve(keep(read().orders));
     },
@@ -2146,27 +2286,36 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     },
     setStatus: function (id, status) {
       var db = read();
+      if (TRANSPORT.mode === 'api') {
+        return apiFetch('/api/orders', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: id, status: status })
+        }, 1, 2).then(function (res) {
+          var updated = res && res.order ? normalizeOrder(res.order) : null;
+          if (updated) {
+            db.orders = db.orders.map(function (o) { return String(o.id) === String(updated.id) ? updated : o; });
+            write(db); emit('orders', updated);
+          }
+          return updated;
+        });
+      }
       var target = null;
       db.orders = db.orders.map(function (o) {
         if (String(o.id) !== String(id)) return o;
-        target = Object.assign({}, o, { status: status, deliveredAt: status === 'delivered' ? Date.now() : o.deliveredAt });
+        target = Object.assign({}, o, {
+          status: status,
+          deliveredAt: status === 'delivered' ? Date.now() : (status === 'cancelled' ? o.deliveredAt : null)
+        });
         return target;
       });
+      if (!target) return null;
       write(db); emit('orders', target);
-      if (TRANSPORT.mode === 'api' && target) {
-        var body = { id: target.id, status: status };
-        apiFetch('/api/orders', {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body)
-        }).then(function () { return Omni.refresh(true, false); })
-          .catch(function (err) { console.error('setStatus', err); Omni.refresh(true, false); });
-      }
       return target;
     },
     requestWater: function (table) {
       var w = Omni.waterItem() || {};
-      var payload = { table: table, type: 'water', items: [{ itemId: w.id, name: 'Chilled Water Bottle', price: w.price || 20, qty: 1 }] };
+      var payload = { table: table, type: 'water', items: [{ itemId: w.id, name: w.name || 'Chilled Water Bottle', price: w.price || 20, qty: 1 }] };
       if (TRANSPORT.mode === 'api') return Omni.submitOrder(payload);
       return Omni.createOrder(payload);
     },
@@ -2188,12 +2337,18 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           headers: { 'content-type': 'application/json', 'idempotency-key': key },
           body: JSON.stringify(body)
         }).then(function (res) {
-          Omni.flushPending();
+          // The guest has moved on to this order; older unsent checkouts for the
+          // same table/type are stale and must not be replayed on top of it.
+          var slot = pendingSlot({ payload: body });
+          var stale = readPending().filter(function (x) { return x.key !== key && pendingSlot(x) === slot; });
+          stale.forEach(function (x) { dropPendingItem(x, 'superseded'); });
+          writePending(readPending().filter(function (x) { return x.key !== key; }));
           return res.order;
         }).catch(function (err) {
           // Only queue transport/5xx failures; validation errors (4xx) won't succeed on retry.
-          if (err && (err.status === undefined || err.status === 408 || err.status === 429 || err.status >= 500)) {
+          if (isRetryableError(err)) {
             queuePending(body, key);
+            err.queued = true;
           }
           throw err;
         });
@@ -2212,15 +2367,22 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     },
 
     /** Retry anything that failed while the guest was offline.
-       * Bounded: each entry gets a small number of attempts across page loads,
-       * and a flush cannot start while another one is running. This keeps a
-       * broken API from turning every boot into an order-retry storm. */
+       * Each entry gets a bounded number of real attempts; non-retryable 4xx
+       * responses drop immediately and every dropped checkout is surfaced via
+       * the `pendingDropped` event so the guest is never left guessing. */
     flushPending: function () {
       if (TRANSPORT.mode !== 'api') return Promise.resolve(0);
       if (flushInFlight) return flushInFlight;
 
-      var list = prunePending(readPending());
-      writePending(list);
+      var now = Date.now();
+      var stored = readPending();
+      var expired = stored.filter(function (x) { return !x.at || now - x.at > PENDING_MAX_AGE; });
+      var exhausted = stored.filter(function (x) {
+        return expired.indexOf(x) === -1 && (x.attempts || 0) >= PENDING_MAX_ATTEMPTS;
+      });
+      expired.forEach(function (x) { dropPendingItem(x, 'expired'); });
+      exhausted.forEach(function (x) { dropPendingItem(x, 'attempts'); });
+      var list = readPending();
       if (!list.length) return Promise.resolve(0);
 
       var sent = 0;
@@ -2230,14 +2392,17 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
             method: 'POST',
             headers: { 'content-type': 'application/json', 'idempotency-key': item.key },
             body: JSON.stringify(item.payload)
-          }).then(function () {
+          }, 1, 1).then(function () {
             sent++;
             writePending(readPending().filter(function (x) { return x.key !== item.key; }));
-          }).catch(function () {
+          }).catch(function (err) {
+            if (!isRetryableError(err)) {
+              dropPendingItem(item, 'rejected');
+              return;
+            }
             var attempts = (item.attempts || 0) + 1;
             if (attempts >= PENDING_MAX_ATTEMPTS) {
-              writePending(readPending().filter(function (x) { return x.key !== item.key; }));
-              console.warn('Dropping pending order after ' + attempts + ' attempts:', item.key);
+              dropPendingItem(item, 'attempts');
             } else {
               writePending(readPending().map(function (x) {
                 return x.key === item.key ? Object.assign({}, x, { attempts: attempts }) : x;
@@ -2255,6 +2420,8 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       return flushInFlight;
     },
     pendingCount: function () { return readPending().length; },
+    droppedPending: function () { return droppedPending.slice(); },
+    lastError: function () { return lastApiError; },
     mode: function () { return TRANSPORT.mode; },
 
     /* ---------- server refresh (production API mode) ----------
@@ -2262,9 +2429,13 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
        latest menu / orders / stats from /api and emits the usual events so the
        pages re-render through their existing listeners. */
     refresh: function (includeOrders, includeStats) {
-      if (TRANSPORT.mode !== 'api') return Promise.resolve();
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(true);
       var db = read();
+      var failed = false;
+      var loadedMenu = false;
+      var loadedOrders = false;
       var jobs = [];
+
       jobs.push(apiFetch('/api/menu').then(function (res) {
         if (res && Array.isArray(res.categories)) {
           db.categories = res.categories.map(function (c) {
@@ -2274,27 +2445,63 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         if (res && Array.isArray(res.items)) {
           db.items = res.items.map(mapApiItem);
         }
-        write(db);
-        emit('menu', db.items);
+        if (res && res.restaurant) {
+          var r = res.restaurant;
+          db.restaurant = Object.assign(defaultRestaurant(), db.restaurant || {});
+          if (r.name) db.restaurant.name = r.name;
+          if (r.tagline != null) db.restaurant.tagline = r.tagline;
+          if (r.logoUrl) db.restaurant.logoUrl = safeImageUrl(r.logoUrl);
+          if (r.menuBaseUrl) db.restaurant.menuBaseUrl = r.menuBaseUrl;
+        }
+        if (res && res.settings) {
+          var nextSettings = Object.assign(defaultSettings(), db.settings || {});
+          if (res.settings.taxRate != null) nextSettings.taxRate = Number(res.settings.taxRate);
+          if (typeof res.settings.taxInclusive === 'boolean') nextSettings.taxInclusive = res.settings.taxInclusive;
+          if (res.settings.menuBaseUrl) nextSettings.menuBaseUrl = res.settings.menuBaseUrl;
+          if (res.settings.currency) nextSettings.currency = res.settings.currency;
+          db.settings = nextSettings;
+        }
+        loadedMenu = true;
+      }).catch(function (err) {
+        failed = true;
+        console.error('refresh menu', err && err.message ? err.message : err);
       }));
+
+      if (includeOrders || includeStats) {
+        jobs.push(apiFetch('/api/tables').then(function (res) {
+          if (res && Array.isArray(res.tables)) {
+            db.tables = res.tables.map(function (t) {
+              return { table: String(t.table), seats: Number(t.seats) || 4 };
+            }).sort(function (a, b) { return a.table.localeCompare(b.table); });
+          }
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh tables', err && err.message ? err.message : err);
+        }));
+      }
       if (includeOrders) {
         jobs.push(apiFetch('/api/orders?limit=200').then(function (res) {
           db.orders = (res && res.orders ? res.orders : []).map(normalizeOrder).filter(Boolean);
-          write(db);
-          emit('orders', null);
+          loadedOrders = true;
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh orders', err && err.message ? err.message : err);
         }));
       }
       if (includeStats) {
         jobs.push(apiFetch('/api/stats').then(function (res) {
           apiStats = res;
-          write(db);
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh stats', err && err.message ? err.message : err);
         }));
       }
+
       return Promise.all(jobs).then(function () {
-        return true;
-      }, function (err) {
-        console.error('refresh', err);
-        return false;
+        write(db);
+        if (loadedMenu) emit('menu', db.items);
+        if (loadedOrders) emit('orders', null);
+        return !failed;
       });
     },
 
@@ -2302,13 +2509,11 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     stats: function () {
       var db = read();
       var now = new Date();
-      var dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      var monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+      var p = istParts(now.getTime());
+      var dayStart = Date.UTC(p.y, p.m, p.d) - IST_OFFSET_MS;
+      var monthStart = Date.UTC(p.y, p.m, 1) - IST_OFFSET_MS;
       if (TRANSPORT.mode === 'api' && apiStats && apiStats.today) {
         var s = apiStats;
-        var dayKey = function (d) {
-          return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
-        };
         var dailyMap = {};
         (s.daily || []).forEach(function (d) {
           var k = String(d.day || '').slice(0, 10);
@@ -2316,12 +2521,12 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         });
         var series = [];
         for (var di = 13; di >= 0; di--) {
-          var dd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - di);
-          var hit = dailyMap[dayKey(dd)] || { revenue: 0, orders: 0 };
+          var dd = new Date(Date.UTC(p.y, p.m, p.d - di));
+          var hit = dailyMap[dd.toISOString().slice(0, 10)] || { revenue: 0, orders: 0 };
           series.push({
             date: dd,
-            label: dd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-            short: dd.getDate(),
+            label: dd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+            short: dd.getUTCDate(),
             revenue: Math.round(hit.revenue * 100) / 100,
             orders: hit.orders
           });
@@ -2333,11 +2538,11 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         });
         var months = [];
         for (var mi = 5; mi >= 0; mi--) {
-          var md = new Date(now.getFullYear(), now.getMonth() - mi, 1);
-          var mk = md.getFullYear() + '-' + ('0' + (md.getMonth() + 1)).slice(-2);
+          var md = new Date(Date.UTC(p.y, p.m - mi, 1));
+          var mk = md.toISOString().slice(0, 7);
           var mh = monthMap[mk] || { revenue: 0, orders: 0 };
           months.push({
-            label: md.toLocaleDateString('en-IN', { month: 'short' }),
+            label: md.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
             revenue: Math.round(mh.revenue * 100) / 100,
             orders: mh.orders
           });
@@ -2346,9 +2551,9 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         var apiTodayOrders = Number(s.today.orders) || 0;
         var apiMonthRev = Number((s.month || {}).revenue) || 0;
         var apiMonthOrders = Number((s.month || {}).orders) || 0;
-        var menuTotal = s.menu ? Number(s.menu.total) || db.items.length : db.items.length;
-        var menuAvail = s.menu ? Number(s.menu.available) || 0 : db.items.filter(function (x) { return x.available; }).length;
-        var lastWeekRev = series.length >= 8 ? series[7].revenue : 0;
+        var menuTotal = s.menu && s.menu.total != null ? Number(s.menu.total) || 0 : db.items.length;
+        var menuAvail = s.menu && s.menu.available != null ? Number(s.menu.available) || 0 : db.items.filter(function (x) { return x.available; }).length;
+        var lastWeekRev = series[6] ? series[6].revenue : 0; // 7 days ago
         return {
           todayRevenue: apiTodayRev,
           todayOrders: apiTodayOrders,
@@ -2362,49 +2567,55 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered' && o.status !== 'cancelled'; }).length,
           series: series,
           months: months,
-          statusCounts: ['new', 'preparing', 'ready', 'delivered'].reduce(function (acc, st) {
+          statusCounts: ['new', 'preparing', 'ready', 'delivered', 'cancelled'].reduce(function (acc, st) {
             acc[st] = db.orders.filter(function (o) { return o.type === 'order' && o.status === st; }).length;
             return acc;
           }, {})
         };
       }
-      var paid = db.orders.filter(function (o) { return o.type === 'order'; });
+      var paid = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled'; });
       var today = paid.filter(function (o) { return o.createdAt >= dayStart; });
       var month = paid.filter(function (o) { return o.createdAt >= monthStart; });
       var revenue = function (arr) { return arr.reduce(function (a, b) { return a + b.total; }, 0); };
 
-      // 14-day series
+      // 14-day series (IST business days)
       var series = [];
       for (var d = 13; d >= 0; d--) {
-        var s = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
-        var e = s.getTime() + 86400000;
-        var dayOrders = paid.filter(function (o) { return o.createdAt >= s.getTime() && o.createdAt < e; });
+        var dayUtc = Date.UTC(p.y, p.m, p.d - d);
+        var sMs = dayUtc - IST_OFFSET_MS;
+        var eMs = sMs + 86400000;
+        var dayOrders = paid.filter(function (o) { return o.createdAt >= sMs && o.createdAt < eMs; });
+        var dayDate = new Date(dayUtc);
         series.push({
-          date: s,
-          label: s.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-          short: s.getDate(),
+          date: dayDate,
+          label: dayDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+          short: dayDate.getUTCDate(),
           revenue: Math.round(revenue(dayOrders) * 100) / 100,
           orders: dayOrders.length
         });
       }
       var months = [];
       for (var m = 5; m >= 0; m--) {
-        var ms = new Date(now.getFullYear(), now.getMonth() - m, 1);
-        var me = new Date(now.getFullYear(), now.getMonth() - m + 1, 1);
-        var mo = paid.filter(function (o) { return o.createdAt >= ms.getTime() && o.createdAt < me.getTime(); });
+        var mStartUtc = Date.UTC(p.y, p.m - m, 1);
+        var mEndUtc = Date.UTC(p.y, p.m - m + 1, 1);
+        var ms = new Date(mStartUtc);
+        var sMs2 = mStartUtc - IST_OFFSET_MS;
+        var eMs2 = mEndUtc - IST_OFFSET_MS;
+        var mo = paid.filter(function (o) { return o.createdAt >= sMs2 && o.createdAt < eMs2; });
         var mRev = Math.round(revenue(mo) * 100) / 100;
         var mCount = mo.length;
-        var agg = (db.monthHistory || {})[ms.getFullYear() + '-' + (ms.getMonth() + 1)];
+        var agg = (db.monthHistory || {})[ms.toISOString().slice(0, 7)];
         if (!mCount && agg) { mRev = agg.revenue; mCount = agg.orders; }
         months.push({
-          label: ms.toLocaleDateString('en-IN', { month: 'short' }),
+          label: ms.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
           revenue: mRev,
           orders: mCount
         });
       }
 
       // compare with the same weekday last week — weekends otherwise distort the delta
-      var lwStart = dayStart - 7 * 86400000;
+      var lwDayUtc = Date.UTC(p.y, p.m, p.d - 7);
+      var lwStart = lwDayUtc - IST_OFFSET_MS;
       var lastWeek = revenue(paid.filter(function (o) { return o.createdAt >= lwStart && o.createdAt < lwStart + 86400000; }));
 
       return {
@@ -2417,11 +2628,11 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         availableCount: db.items.filter(function (x) { return x.available; }).length,
         unavailableCount: db.items.filter(function (x) { return !x.available; }).length,
         lastWeekRevenue: lastWeek,
-        openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered'; }).length,
+        openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered' && o.status !== 'cancelled'; }).length,
         series: series,
         months: months,
-        statusCounts: ['new', 'preparing', 'ready', 'delivered'].reduce(function (acc, s) {
-          acc[s] = db.orders.filter(function (o) { return o.type === 'order' && o.status === s; }).length;
+        statusCounts: ['new', 'preparing', 'ready', 'delivered', 'cancelled'].reduce(function (acc, st) {
+          acc[st] = db.orders.filter(function (o) { return o.type === 'order' && o.status === st; }).length;
           return acc;
         }, {})
       };
@@ -2437,10 +2648,16 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     notifications: function () { return read().notifications; },
 
     reset: function () {
+      if (isApiMode()) return Omni.refresh(true, true);
       memory = null;
       try { localStorage.removeItem(KEY); } catch (e) {}
       write(seed()); emit('menu', read().items); emit('orders', null);
+      return true;
     },
+    startOfToday: function (ms) { return dayStartMs(ms); },
+    openBillSince: function () { return Date.now() - OPEN_BILL_WINDOW; },
+    safeUrl: safeHttpUrl,
+    safeImageUrl: safeImageUrl,
 
     /* ---------- auth (demo) ----------
        Real deployment: POST /api/auth with the password; the server
@@ -2467,9 +2684,12 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ role: apiRole, password: password })
-        }).then(function () { return true; })
+        }, 1, 1).then(function () { return true; })
           .catch(function (err) {
-            if (err && err.status !== 401) console.error('auth', err);
+            if (err && err.status === 429) self._lastAuthError = 'Too many attempts. Try again in a few minutes.';
+            else if (err && err.status === 503) self._lastAuthError = 'Login is not configured on the server.';
+            else self._lastAuthError = '';
+            if (err && err.status !== 401 && err.status !== 429 && err.status !== 503) console.error('auth', err);
             return false;
           });
       }
@@ -2479,17 +2699,31 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         return password === plain[role]; // non-secure-context fallback (file:// only)
       });
     },
+    authError: function () { return Omni._lastAuthError || ''; },
+    /** Server-checked session (API mode) or sessionStorage flag (demo mode). */
+    checkSession: function (role) {
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(Omni.session(role));
+      var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : 'staff';
+      return apiFetch('/api/auth?role=' + apiRole, { method: 'GET' }, 1, 1)
+        .then(function (res) { return !!(res && res.signedIn && res.role === apiRole); })
+        .catch(function () { return false; });
+    },
     session: function (role) {
+      if (TRANSPORT.mode === 'api') return false; // never trust client-side sessionStorage in API mode
       try { return sessionStorage.getItem('omni.session.' + role) === '1'; } catch (e) { return false; }
     },
     login: function (role) {
+      if (TRANSPORT.mode === 'api') return; // cookie is set by POST /api/auth
       try { sessionStorage.setItem('omni.session.' + role, '1'); } catch (e) {}
     },
     logout: function (role) {
       try { sessionStorage.removeItem('omni.session.' + role); } catch (e) {}
       if (TRANSPORT.mode === 'api') {
-        try { fetch(TRANSPORT.base + '/api/auth', { method: 'DELETE' }).catch(function () {}); } catch (e) {}
+        var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : (role === 'staff' ? 'staff' : '');
+        var url = '/api/auth' + (apiRole ? '?role=' + apiRole : '');
+        return apiFetch(url, { method: 'DELETE' }, 1, 1).catch(function () { return null; });
       }
+      return Promise.resolve();
     }
   };
 
@@ -2509,9 +2743,56 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
   /* ---------- table from QR ---------- */
+  function normalizeTableValue(raw) {
+    if (raw == null) return '';
+    var s = String(raw).trim();
+    if (!/^\d{1,3}$/.test(s)) return '';
+    var n = Number(s);
+    if (!Number.isInteger(n) || n < 1 || n > 99) return '';
+    return ('0' + n).slice(-2);
+  }
+  function showTableProblem(message) {
+    document.body.innerHTML =
+      '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F7F4ED;color:#1F2A24;font-family:system-ui,-apple-system,Segoe UI,sans-serif">' +
+        '<div style="max-width:420px;text-align:center;background:#fff;border:1px solid #E5DFD2;border-radius:20px;padding:32px 26px">' +
+          '<h1 style="font-family:Georgia,serif;font-size:22px;margin:0 0 10px">Table not recognised</h1>' +
+          '<p style="margin:0;color:#5D685F;line-height:1.55">' + esc(message) + '</p>' +
+        '</div>' +
+      '</main>';
+  }
   var qs = new URLSearchParams(location.search);
-  var table = (qs.get('table') || '04').replace(/\D/g, '') || '04';
-  table = (table.length === 1 ? '0' : '') + table;
+  var table = normalizeTableValue(qs.get('table'));
+  var rawToken = qs.get('token') || '';
+  if (!rawToken) {
+    var pathMatch = /^\/q\/([^/]+)\/?$/.exec(location.pathname || '');
+    if (pathMatch) {
+      try { rawToken = decodeURIComponent(pathMatch[1]); } catch (e) { rawToken = pathMatch[1]; }
+    }
+  }
+  if (!table && rawToken) {
+    var tokenMatch = /^midland-(\d{1,2})$/i.exec(rawToken);
+    if (tokenMatch) table = normalizeTableValue(tokenMatch[1]);
+  }
+  if (!table) {
+    if (rawToken && Omni.mode && Omni.mode() === 'api') {
+      document.body.innerHTML = '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F7F4ED;color:#5D685F;font-family:system-ui,sans-serif">Loading your table…</main>';
+      fetch('/api/tables?token=' + encodeURIComponent(rawToken), { headers: { accept: 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          var t = res && res.table ? normalizeTableValue(res.table.table || res.table.table_no || res.table) : '';
+          if (t) { location.replace('/?table=' + encodeURIComponent(t)); return; }
+          showTableProblem('This QR link is invalid or has expired. Please scan the QR code on your table again.');
+        })
+        .catch(function () {
+          showTableProblem('We could not verify this QR link right now. Check your connection and scan the QR code on your table again.');
+        });
+      return;
+    }
+    showTableProblem(rawToken
+      ? 'This QR link is invalid or has expired. Please scan the QR code on your table again.'
+      : 'This menu link is missing a table number. Please scan the QR code on your table.');
+    return;
+  }
   var CART_KEY = 'omni.cart.' + table;
   var SESSION_KEY = 'omni.session.orders.' + table;
   var VISIT_KEY = 'omni.visit.' + table;
@@ -2661,28 +2942,35 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
 
   /* ---------- header / hero ---------- */
+  function safeHref(url) {
+    return Omni.safeUrl ? (Omni.safeUrl(url) || '#') : '#';
+  }
   function renderChrome() {
     var r = Omni.restaurant();
+    var links = r.links || {};
+    var tagline = String(r.tagline || '');
+    var mapsHref = safeHref(links.maps);
+    var igHref = safeHref(links.instagram);
     $('#brandLogo').innerHTML = logoSVG(42, 'brand-logo__svg');
     $('#brandName').textContent = r.name;
-    $('#brandSub').innerHTML = 'Table <b>' + table + '</b> &middot; ' + (r.tagline.split('·')[0] || 'Kodad').trim();
+    $('#brandSub').innerHTML = 'Table <b>' + esc(table) + '</b> &middot; ' + esc((tagline.split('·')[0] || 'Kodad').trim());
     $('#heroTitle').textContent = r.welcome;
     $('#heroDesc').textContent = r.hero;
-    $('#heroEyebrow').innerHTML = '<span class="dot"></span>Now serving &middot; Table ' + table;
+    $('#heroEyebrow').innerHTML = '<span class="dot"></span>Now serving &middot; Table ' + esc(table);
     $('#heroImg').src = (window.FOOD_IMAGES && window.FOOD_IMAGES.hero) || '';
     $('#heroImg').alt = r.name + ' signature biryani';
     $('#heroMeta').innerHTML =
-      '<span class="hero__chip">' + icon('clock') + 'Open ' + r.hours + '</span>' +
-      '<span class="hero__chip">' + icon('star') + r.rating + ' &middot; ' + r.reviews + ' ratings</span>' +
+      '<span class="hero__chip">' + icon('clock') + 'Open ' + esc(r.hours) + '</span>' +
+      '<span class="hero__chip">' + icon('star') + esc(r.rating) + ' &middot; ' + esc(r.reviews) + ' ratings</span>' +
       '<span class="hero__chip">' + icon('pin') + 'Kodad, Suryapet</span>';
     $('#heroLinks').innerHTML =
-      '<a class="hero__link" href="' + r.links.maps + '" target="_blank" rel="noopener">' + icon('pin') + 'Google Maps</a>' +
-      '<a class="hero__link" href="' + r.links.instagram + '" target="_blank" rel="noopener">' + icon('instagram') + 'Instagram</a>';
+      '<a class="hero__link" href="' + esc(mapsHref) + '" target="_blank" rel="noopener">' + icon('pin') + 'Google Maps</a>' +
+      '<a class="hero__link" href="' + esc(igHref) + '" target="_blank" rel="noopener">' + icon('instagram') + 'Instagram</a>';
     $('#dpMark').innerHTML = logoSVG(34, 'oc-dp__svg');
-    $('#ocMaps').href = r.links.maps;
-    $('#ocIg').href = r.links.instagram;
+    $('#ocMaps').href = mapsHref;
+    $('#ocIg').href = igHref;
     $('#footerName').textContent = r.name + ' · Table ' + table;
-    $('#footerMeta').textContent = r.tagline + ' · Open ' + r.hours;
+    $('#footerMeta').textContent = tagline + ' · Open ' + r.hours;
     $('#cartSub').textContent = 'Table ' + table + ' · sent straight to the kitchen';
     $('#billSub').textContent = 'Live running total · Table ' + table;
     document.title = r.name + ' · Table ' + table + ' · Digital Menu';
@@ -2694,19 +2982,48 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
 
   /* ---------- menu rendering ---------- */
+  function safeImageSrc(src) { return Omni.safeImageUrl ? (Omni.safeImageUrl(src) || '') : ''; }
+  function fallbackAttr() { return ' data-fallback="' + esc(Omni.fallbackSVG()) + '"'; }
   function renderMenu() {
     var cats = Omni.categories();
     var items = Omni.items();
     var html = '';
+    var known = {};
     cats.forEach(function (cat, idx) {
-      var list = items.filter(function (i) { return i.category === cat.id; });
+      known[String(cat.id)] = true;
+      var list = items.filter(function (i) { return String(i.category) === String(cat.id); });
       if (!list.length) return;
-      html += '<section class="menu-section" id="sec-' + cat.id + '" data-cat="' + cat.id + '">' +
-        '<div class="sec-head"><h2 class="sec-title">' + cat.name + '</h2>' +
+      html += '<section class="menu-section" id="sec-' + esc(cat.id) + '" data-cat="' + esc(cat.id) + '">' +
+        '<div class="sec-head"><h2 class="sec-title">' + esc(cat.name) + '</h2>' +
         '<span class="sec-count">' + list.length + ' items</span></div>' +
         '<div class="grid">' + list.map(function (item, i) { return card(item, i, idx); }).join('') + '</div></section>';
     });
+    var more = items.filter(function (i) { return !known[String(i.category)]; });
+    if (more.length) {
+      html += '<section class="menu-section" id="sec-__more" data-cat="__more">' +
+        '<div class="sec-head"><h2 class="sec-title">More</h2>' +
+        '<span class="sec-count">' + more.length + ' items</span></div>' +
+        '<div class="grid">' + more.map(function (item, i) { return card(item, i, cats.length); }).join('') + '</div></section>';
+    }
+    if (!html) {
+      var failed = Omni.mode() === 'api' && Omni.lastError && Omni.lastError();
+      if (Omni.mode() === 'api') {
+        html = '<div class="empty" style="margin:40px auto;max-width:420px"><div class="empty__icon">' + icon('bag') + '</div>' +
+          '<h3>' + (failed ? 'Menu unavailable' : 'Loading the menu…') + '</h3>' +
+          '<p>' + (failed ? 'We could not reach the kitchen menu. Check your connection and try again.' : 'Fetching today’s dishes from the kitchen.') + '</p>' +
+          (failed ? '<button class="btn btn--soft" id="retryMenu" type="button">Try again</button>' : '') + '</div>';
+      } else {
+        html = '<div class="empty" style="margin:40px auto;max-width:420px"><h3>Menu is empty</h3><p>No dishes are configured yet.</p></div>';
+      }
+    }
     $('#menuWrap').innerHTML = html;
+    var retry = $('#retryMenu');
+    if (retry) retry.addEventListener('click', function () {
+      retry.disabled = true; retry.textContent = 'Loading…';
+      Omni.refresh(false).then(function (ok) {
+        if (!ok) { toast('Still offline — please try again.', 'info'); renderMenu(); }
+      });
+    });
     bindCards();
     observeSections();
     syncAll(false);
@@ -2714,9 +3031,10 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
 
   function card(item, i, sectionIdx) {
     var out = !item.available;
-    return '<article class="food-card' + (out ? ' is-out' : '') + (item.tag ? ' is-featured' : '') + '" data-item="' + item.id + '" data-name="' + esc(item.name.toLowerCase()) + '">' +
-      '<button class="card-media is-loading" data-open="' + item.id + '" aria-label="View ' + esc(item.name) + ' details">' +
-        '<img src="' + Omni.itemImage(item) + '" alt="' + esc(item.name) + '" loading="lazy" decoding="async" onload="this.parentNode.classList.remove(\'is-loading\')" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\';this.parentNode.classList.remove(\'is-loading\')">' +
+    var imgSrc = Omni.itemImage(item);
+    return '<article class="food-card' + (out ? ' is-out' : '') + (item.tag ? ' is-featured' : '') + '" data-item="' + esc(item.id) + '" data-name="' + esc(String(item.name || '').toLowerCase()) + '">' +
+      '<button class="card-media is-loading" data-open="' + esc(item.id) + '" aria-label="View ' + esc(item.name) + ' details">' +
+        '<img src="' + esc(imgSrc) + '" alt="' + esc(item.name) + '" loading="lazy" decoding="async"' + fallbackAttr() + '>' +
         (out ? '<div class="sold-out"><span>Sold out</span></div>' : '') +
       '</button>' +
       '<div class="card-body">' +
@@ -2728,7 +3046,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         '<p class="dish-desc">' + esc(item.desc) + '</p>' +
         '<div class="card-foot">' +
           '<div class="price">' + Omni.money(item.price) + '</div>' +
-          '<div class="card-action" data-action-for="' + item.id + '">' + actionHTML(item) + '</div>' +
+          '<div class="card-action" data-action-for="' + esc(item.id) + '">' + actionHTML(item) + '</div>' +
         '</div>' +
       '</div>' +
     '</article>';
@@ -2739,12 +3057,12 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     if (!item.available) return '<button class="add-btn" disabled>Sold out</button>';
     if (q > 0) {
       return '<div class="stepper">' +
-        '<button data-step="-1" data-id="' + item.id + '" aria-label="Remove one ' + esc(item.name) + '">' + icon('minus') + '</button>' +
+        '<button data-step="-1" data-id="' + esc(item.id) + '" aria-label="Remove one ' + esc(item.name) + '">' + icon('minus') + '</button>' +
         '<span class="stepper__qty">' + q + '</span>' +
-        '<button data-step="1" data-id="' + item.id + '" aria-label="Add one ' + esc(item.name) + '">' + icon('plus') + '</button>' +
+        '<button data-step="1" data-id="' + esc(item.id) + '" aria-label="Add one ' + esc(item.name) + '">' + icon('plus') + '</button>' +
       '</div>';
     }
-    return '<button class="add-btn" data-add="' + item.id + '"><span class="add-btn__label">Add</span>' +
+    return '<button class="add-btn" data-add="' + esc(item.id) + '"><span class="add-btn__label">Add</span>' +
       '<svg class="add-btn__plus" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>';
   }
 
@@ -2859,7 +3177,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     var dy = (b.top + b.height / 2) - (a.top + a.height / 2);
     var thumb = document.createElement('div');
     thumb.className = 'fly-thumb';
-    if (item) thumb.style.backgroundImage = 'url("' + Omni.itemImage(item) + '")';
+    if (item) thumb.style.backgroundImage = 'url("' + String(Omni.itemImage(item)).replace(/["\\\n\r]/g, '') + '")';
     thumb.innerHTML = '<i>+1</i>';
     thumb.style.left = (a.left + a.width / 2 - 22) + 'px';
     thumb.style.top = (a.top + a.height / 2 - 22) + 'px';
@@ -2922,7 +3240,11 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       if (!box || !box.classList) return;
       if (img.complete && img.naturalWidth) { box.classList.remove('is-loading'); return; }
       img.addEventListener('load', function () { box.classList.remove('is-loading'); }, { once: true });
-      img.addEventListener('error', function () { box.classList.remove('is-loading'); }, { once: true });
+      img.addEventListener('error', function () {
+        var fb = img.getAttribute('data-fallback');
+        if (fb && img.dataset.fbApplied !== '1') { img.dataset.fbApplied = '1'; img.src = fb; }
+        box.classList.remove('is-loading');
+      }, { once: true });
     });
   }
 
@@ -2936,7 +3258,11 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     var hero = $('#itemHero');
     var img = $('#itemHeroImg');
     if (hero) hero.classList.remove('is-revealed');
-    if (img) { img.src = Omni.itemImage(item); img.alt = item.name; }
+    if (img) {
+      img.onerror = function () { img.onerror = null; img.src = Omni.fallbackSVG(); };
+      img.src = Omni.itemImage(item);
+      img.alt = item.name;
+    }
     renderItemSheet();
     openSheet('itemSheet', { instant: true });
     if (reduced) hero.classList.add('is-revealed');
@@ -3012,7 +3338,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     var clone = document.createElement('div');
     clone.className = 'media-clone';
     clone.style.cssText = 'left:' + to.left + 'px;top:' + to.top + 'px;width:' + to.width + 'px;height:' + to.height + 'px;';
-    clone.innerHTML = '<img src="' + Omni.itemImage(item) + '" alt="">';
+    clone.innerHTML = '<img src="' + esc(Omni.itemImage(item)) + '" alt="">';
     document.body.appendChild(clone);
     var sx = from.width / to.width;
     var sy = from.height / to.height;
@@ -3116,12 +3442,19 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
 
   /* ---------- category nav + scroll spy ---------- */
   function renderCatNav() {
-    var cats = [{ id: 'all', name: 'All' }].concat(Omni.categories());
+    var baseCats = Omni.categories();
     var items = Omni.items();
+    var known = {};
+    baseCats.forEach(function (c) { known[String(c.id)] = true; });
+    var cats = [{ id: 'all', name: 'All' }].concat(baseCats.map(function (c) { return { id: String(c.id), name: c.name }; }));
+    var hasMore = items.some(function (i) { return !known[String(i.category)]; });
+    if (hasMore) cats.push({ id: '__more', name: 'More' });
     $('#catNav').innerHTML = '<i class="cat-ind" id="catInd" aria-hidden="true"></i>' + cats.map(function (c, i) {
-      var count = c.id === 'all' ? items.length : items.filter(function (x) { return x.category === c.id; }).length;
+      var count = c.id === 'all' ? items.length
+        : c.id === '__more' ? items.filter(function (x) { return !known[String(x.category)]; }).length
+        : items.filter(function (x) { return String(x.category) === String(c.id); }).length;
       if (!count) return '';
-      return '<button class="cat-chip' + (i === 0 ? ' is-active' : '') + '" data-cat="' + c.id + '">' + c.name + '<span class="count">' + count + '</span></button>';
+      return '<button class="cat-chip' + (i === 0 ? ' is-active' : '') + '" data-cat="' + esc(c.id) + '">' + esc(c.name) + '<span class="count">' + count + '</span></button>';
     }).join('');
     moveCatInd(true);
     if ($('#catNav').dataset.bound === '1') return;
@@ -3132,9 +3465,10 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       setActiveChip(chip.getAttribute('data-cat'));
       var cat = chip.getAttribute('data-cat');
       if (cat === 'all') {
-        window.scrollTo({ top: $('.hero').offsetTop - headerHeight() - 8, behavior: 'smooth' });
+        var heroEl = $('.hero');
+        window.scrollTo({ top: (heroEl ? heroEl.offsetTop : 0) - headerHeight() - 8, behavior: 'smooth' });
       } else {
-        var sec = $('#sec-' + cat);
+        var sec = $$('.menu-section').filter(function (s) { return s.getAttribute('data-cat') === cat; })[0];
         if (sec) window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - headerHeight() - 62, behavior: 'smooth' });
       }
     });
@@ -3223,35 +3557,61 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
 
   /* ---------- sheets ---------- */
+  var sheetReturnFocus = null;
+  var FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+  function getFocusable(root) {
+    return $$(FOCUSABLE, root).filter(function (el) {
+      return el.offsetParent !== null || el === document.activeElement;
+    });
+  }
+  function restoreSheetFocus() {
+    var el = sheetReturnFocus;
+    sheetReturnFocus = null;
+    if (el && el.focus && document.contains(el)) {
+      try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (err) {} }
+    }
+  }
   function openSheet(id, opts) {
     var s = document.getElementById(id);
     if (!s) return;
+    if (!$('.sheet.is-open')) sheetReturnFocus = document.activeElement;
     if (opts && opts.instant) {
       s.classList.add('sheet--instant');
       setTimeout(function () { s.classList.remove('sheet--instant'); }, 460);
     }
     s.classList.add('is-open');
+    s.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
     document.body.classList.add('is-sheet-open');
     if (id === 'cartSheet') renderCart();
     if (id === 'billSheet') { billState.fetchedAt = 0; renderBill(); startBillTicker(); }
     if (id === 'aboutSheet') renderAbout();
-    var focusable = s.querySelector('button, input');
-    if (focusable) setTimeout(function () { focusable.focus({ preventScroll: true }); }, 320);
+    var focusable = getFocusable(s)[0];
+    if (focusable) setTimeout(function () {
+      if (s.classList.contains('is-open')) {
+        try { focusable.focus({ preventScroll: true }); } catch (e) {}
+      }
+    }, 320);
   }
   function closeSheet(id) {
     var s = document.getElementById(id);
     if (!s) return;
     s.classList.remove('is-open');
+    s.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
     if (id === 'billSheet') stopBillTicker();
-    if (!$('.sheet.is-open')) document.body.classList.remove('is-sheet-open');
+    if (!$('.sheet.is-open')) {
+      document.body.classList.remove('is-sheet-open');
+      restoreSheetFocus();
+    }
   }
   function closeAllSheets() {
-    $$('.sheet.is-open').forEach(function (s) { s.classList.remove('is-open'); });
+    var wasOpen = $$('.sheet.is-open').length > 0;
+    $$('.sheet.is-open').forEach(function (s) { s.classList.remove('is-open'); s.setAttribute('aria-hidden', 'true'); });
     stopBillTicker();
     document.body.style.overflow = '';
     document.body.classList.remove('is-sheet-open');
+    if (wasOpen) restoreSheetFocus();
   }
 
   /* ---------- cart ---------- */
@@ -3270,7 +3630,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
 
     var html = ls.map(function (l) {
       return '<div class="cart-line">' +
-        '<div class="cart-line__img"><img src="' + l.img + '" alt="" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+        '<div class="cart-line__img"><img src="' + esc(l.img) + '" alt=""' + fallbackAttr() + '></div>' +
         '<div class="cart-line__main">' +
           '<div class="cart-line__top">' +
             '<div class="cart-line__name">' + esc(l.name) + '</div>' +
@@ -3279,11 +3639,11 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           '<div class="cart-line__meta">' + Omni.money(l.price) + ' each' + (l.water ? ' · chilled' : '') + '</div>' +
           '<div class="cart-line__row">' +
             '<div class="stepper stepper--light">' +
-              '<button data-sheet-step="-1" data-id="' + l.id + '" aria-label="Decrease">' + icon('minus') + '</button>' +
+              '<button data-sheet-step="-1" data-id="' + esc(l.id) + '" aria-label="Decrease">' + icon('minus') + '</button>' +
               '<span class="stepper__qty">' + l.qty + '</span>' +
-              '<button data-sheet-step="1" data-id="' + l.id + '" aria-label="Increase">' + icon('plus') + '</button>' +
+              '<button data-sheet-step="1" data-id="' + esc(l.id) + '" aria-label="Increase">' + icon('plus') + '</button>' +
             '</div>' +
-            '<button class="line-remove" data-remove="' + l.id + '">Remove</button>' +
+            '<button class="line-remove" data-remove="' + esc(l.id) + '">Remove</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -3294,13 +3654,13 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     if (!hasWater() && water) {
       if (cart.waterDismissed && !waterNudge) {
         html += '<button class="upsell upsell--mini" id="upsellMini" type="button">' +
-          '<span class="upsell__img"><img src="' + Omni.itemImage(water) + '" alt=""></span>' +
+          '<span class="upsell__img"><img src="' + esc(Omni.itemImage(water)) + '" alt=""' + fallbackAttr() + '></span>' +
           '<span class="upsell__main"><span class="upsell__title">' + icon('water') + 'Add a water bottle?</span>' +
           '<span class="upsell__desc">Chilled 1L bottle · ' + Omni.money(water.price) + '</span></span>' +
           '<span class="upsell__add">' + icon('plus') + 'Add</span></button>';
       } else {
         html += '<div class="upsell' + (waterNudge ? ' is-urgent' : '') + '" id="upsellCard">' +
-          '<div class="upsell__img"><img src="' + Omni.itemImage(water) + '" alt="Water bottle" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+          '<div class="upsell__img"><img src="' + esc(Omni.itemImage(water)) + '" alt="Water bottle"' + fallbackAttr() + '></div>' +
           '<div class="upsell__main">' +
             '<div class="upsell__title">' + icon('water') + 'Add a chilled water bottle?</div>' +
             '<div class="upsell__desc">Most tables add one. 1 litre · ' + Omni.money(water.price) + '</div>' +
@@ -3312,7 +3672,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       }
     } else if (water) {
       html += '<div class="upsell is-done" style="background:var(--success-soft);border-color:#CBE4D6">' +
-        '<div class="upsell__img"><img src="' + Omni.itemImage(water) + '" alt=""></div>' +
+        '<div class="upsell__img"><img src="' + esc(Omni.itemImage(water)) + '" alt=""' + fallbackAttr() + '></div>' +
         '<div class="upsell__main"><div class="upsell__title" style="color:#1D5A3B">' + icon('check') + 'Water added to your order</div>' +
         '<div class="upsell__desc" style="color:#3C7355">Your table stays hydrated for the whole meal.</div></div></div>';
     }
@@ -3326,7 +3686,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       '</div>' +
       '<button class="btn btn--block btn--3d" id="placeOrder">' +
         (waterNudge && !hasWater() ? 'Place order without water' : 'Place order · ' + Omni.money(total)) + '</button>' +
-      '<div class="foot-note">' + icon('check') + 'Sent straight to the kitchen · Table ' + table + '</div>';
+      '<div class="foot-note">' + icon('check') + 'Sent straight to the kitchen · Table ' + esc(table) + '</div>';
 
     $('#placeOrder').addEventListener('click', attemptPlaceOrder);
     var upAdd = $('#upsellAdd');
@@ -3366,8 +3726,13 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   var sending = false;
   function placeOrder() {
     if (sending) return;
-    sending = true;
     var ls = lines();
+    if (!ls.length) { toast('Your order is empty — add a dish first.', 'info'); return; }
+    if (ls.some(function (l) { return !l.available; })) {
+      toast('One of your dishes just sold out — remove it to continue.', 'info');
+      syncAll(); return;
+    }
+    sending = true;
     var fingerprint = cartFingerprint(ls);
     // Reuse one idempotency key for retries of the exact same cart. If the
     // guest edits the cart, a new key is generated so the new items are not
@@ -3403,23 +3768,36 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       closeAllSheets();
       syncAll();
       showSuccess(order);
-    }).catch(function () {
+    }).catch(function (err) {
       sending = false;
       renderCart();
-      var foot = $('#cartFoot');
-      if (foot && !$('#retryPending')) {
-        var bar = document.createElement('div');
-        bar.className = 'pending-bar';
-        bar.id = 'retryPending';
-        bar.innerHTML = '<span><b>Could not reach the kitchen.</b> Your order is saved on this device — retry when the connection is back.</span>' +
-          '<button class="btn btn--sm" id="retryOrder" type="button">Retry</button>';
-        foot.insertBefore(bar, foot.firstChild);
-        $('#retryOrder').addEventListener('click', function () {
-          var b = $('#retryPending'); if (b) b.remove();
-          sending = false; placeOrder();
-        });
+      var queued = !!(err && err.queued);
+      if (queued) {
+        var foot = $('#cartFoot');
+        if (foot && !$('#retryPending')) {
+          var bar = document.createElement('div');
+          bar.className = 'pending-bar';
+          bar.id = 'retryPending';
+          bar.innerHTML = '<span><b>Could not reach the kitchen.</b> Your order is saved on this device — retry when the connection is back.</span>' +
+            '<button class="btn btn--sm" id="retryOrder" type="button">Retry</button>';
+          foot.insertBefore(bar, foot.firstChild);
+          $('#retryOrder').addEventListener('click', function () {
+            var b = $('#retryPending'); if (b) b.remove();
+            sending = false; placeOrder();
+          });
+        }
+        toast('Order not sent — saved on this device. Tap retry.', 'info');
+      } else {
+        // Validation/auth errors will never succeed on retry; ask the guest to fix the cart.
+        var status = err && err.status;
+        var msg = status === 400 || status === 404
+          ? 'Some items could not be ordered — please review your cart.'
+          : status === 409
+            ? 'That order was already sent — please refresh your bill.'
+            : 'Could not place the order. Please try again.';
+        toast(msg, 'info');
+        if (status === 409) { cart.orderKey = null; cart.orderFingerprint = null; saveCart(); }
       }
-      toast('Order not sent — saved on this device. Tap retry.', 'info');
     });
   }
 
@@ -3437,16 +3815,18 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
 
   /* ---------- live bill (server-backed: Omni.getTableBill → GET /api/orders?table=) ---------- */
-  var billState = { orders: [], loading: true, fetchedAt: 0 };
+  var billState = { orders: [], loading: true, fetchedAt: 0, error: false };
 
   function loadBill() {
     return Omni.getTableBill(table, 50, visitStart).then(function (orders) {
       billState.orders = orders || [];
       billState.loading = false;
+      billState.error = false;
       billState.fetchedAt = Date.now();
       return billState.orders;
     }).catch(function () {
       billState.loading = false;
+      billState.error = true;
       return billState.orders;
     });
   }
@@ -3476,26 +3856,49 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       body.innerHTML = '<div class="bill-loading"><span class="spin"></span>Loading your live bill…</div>';
       foot.style.display = 'none';
     }
-    return loadBill().then(function () { paintBill(r, body, foot); });
+    return loadBill().then(function () {
+      // Never present an unreachable kitchen as "no orders yet".
+      if (billState.error && !billState.fetchedAt) { paintBillError(body, foot); return; }
+      paintBill(r, body, foot);
+      if (billState.error) {
+        var warn = $('#billOffline');
+        if (!warn) {
+          warn = document.createElement('div');
+          warn.id = 'billOffline';
+          warn.className = 'pending-bar';
+          warn.innerHTML = '<span><b>Connection lost.</b> Showing the last loaded bill — retrying automatically.</span>';
+          body.insertBefore(warn, body.firstChild);
+        }
+      }
+    });
+  }
+
+  function paintBillError(body, foot) {
+    $('#billSub').innerHTML = '<span class="live-pip" style="background:#C0392B"></span>Table ' + esc(table) + ' · offline';
+    body.innerHTML = '<div class="empty"><div class="empty__icon">' + icon('bill') + '</div>' +
+      '<h3>Could not load your bill</h3><p>Check your connection and try again.</p>' +
+      '<button class="btn btn--sm" id="billRetry" type="button" style="margin-top:12px">Retry</button></div>';
+    foot.style.display = 'none';
+    $('#billRetry').addEventListener('click', function () { billState.fetchedAt = 0; renderBill(); });
   }
 
   function paintBill(r, body, foot) {
     var t = billTotals();
     var mine = sessionRefs().map(function (x) { return x.id; });
     var req = Omni.openRequests(table).filter(function (o) { return o.type === 'bill'; })[0];
-    $('#billSub').innerHTML = '<span class="live-pip"></span>Live · Table ' + table + ' · updated ' +
+    $('#billSub').innerHTML = '<span class="live-pip"></span>Live · Table ' + esc(table) + ' · updated ' +
       new Date(billState.fetchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
     var html = '';
     if (req) {
       html += '<div class="bill-requested"><span>' + icon('bell') + '</span><div>' +
-        '<h4>Bill requested</h4><p>Your waiter has been notified and is bringing the bill to Table ' + table + '. You can keep ordering in the meantime.</p>' +
+        '<h4>Bill requested</h4><p>Your waiter has been notified and is bringing the bill to Table ' + esc(table) + '. You can keep ordering in the meantime.</p>' +
         '</div></div>';
     }
 
     if (!t.orders.length) {
       html += '<div class="empty"><div class="empty__icon">' + icon('bill') + '</div>' +
-        '<h3>No orders on this bill yet</h3><p>This bill fills up live — every order placed at Table ' + table + ' during your visit appears here within seconds.</p></div>';
+        '<h3>No orders on this bill yet</h3><p>This bill fills up live — every order placed at Table ' + esc(table) + ' during your visit appears here within seconds.</p></div>';
       body.innerHTML = html;
       foot.style.display = 'none';
       return;
@@ -3510,19 +3913,19 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       (o.items || []).forEach(function (l, i) {
         html += '<tr>' +
           '<td>' + esc(l.name) + (i === 0
-            ? '<div class="bill-table__meta">' + o.code + ' · ' + fmtTime(o.createdAt) + (isMine ? ' · <b class="bill-you">your order</b>' : '') + '</div>'
+            ? '<div class="bill-table__meta">' + esc(o.code) + ' · ' + fmtTime(o.createdAt) + (isMine ? ' · <b class="bill-you">your order</b>' : '') + '</div>'
             : '') + '</td>' +
-          '<td>' + l.qty + '</td><td>' + Omni.money(l.price * l.qty) + '</td></tr>';
+          '<td>' + esc(l.qty) + '</td><td>' + Omni.money(l.price * l.qty) + '</td></tr>';
       });
-      html += '<tr class="is-subtotal"><td colspan="2">' + o.code + ' subtotal · ' + statusLabel(o.status) + '</td><td>' + Omni.money(o.subtotal) + '</td></tr>';
+      html += '<tr class="is-subtotal"><td colspan="2">' + esc(o.code) + ' subtotal · ' + esc(statusLabel(o.status)) + '</td><td>' + Omni.money(o.subtotal) + '</td></tr>';
     });
     html += '</tbody></table></div>';
 
     html += '<div class="bill-total">' +
       '<div><div class="bill-total__label">Total payable</div>' +
       '<div class="bill-total__value">' + Omni.money(t.total) + '</div>' +
-      '<div class="bill-total__meta">Table ' + table + ' · ' + t.items + (t.items === 1 ? ' item' : ' items') + '</div></div>' +
-      '<div style="text-align:right"><div class="bill-total__label">Pay to</div><div style="font-size:13px;font-weight:700;margin-top:3px">' + r.upi + '</div>' +
+      '<div class="bill-total__meta">Table ' + esc(table) + ' · ' + t.items + (t.items === 1 ? ' item' : ' items') + '</div></div>' +
+      '<div style="text-align:right"><div class="bill-total__label">Pay to</div><div style="font-size:13px;font-weight:700;margin-top:3px">' + esc(r.upi) + '</div>' +
       '<div class="bill-total__meta">UPI · card at counter</div></div></div>';
 
     html += '<div class="note">' + icon('info') + '<span>This is a live running bill — it updates the moment the kitchen receives an order. Ask for a printed copy when you request the bill.</span></div>';
@@ -3537,23 +3940,35 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
 
   function requestBill() {
-    var t = billTotals();
+    var btn = $('#requestBill');
+    if (btn) {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Requesting bill…';
+    }
     var req;
     try { req = Omni.requestBill(table); } catch (e) { req = Promise.reject(e); }
-    Promise.resolve(req).catch(function () {
+    Promise.resolve(req).then(function () {
+      var t = billTotals();
+      Omni.pushNotification({
+        title: 'Bill requested · Table ' + table,
+        msg: t.orders.length + ' orders · ' + Omni.money(t.total) + ' payable',
+        topic: 'waiters'
+      });
+      closeSheet('billSheet');
+      toast('Bill requested — waiter notified for Table ' + table, 'bell');
+      setTimeout(function () {
+        billState.fetchedAt = 0;
+        openSheet('billSheet');
+      }, 300);
+    }).catch(function () {
+      var cur = $('#requestBill');
+      if (cur) {
+        cur.disabled = false;
+        cur.innerHTML = icon('bill') + ' Request bill · ' + Omni.money(billTotals().total);
+      }
       toast('Could not reach the waiter — please try again.', 'info');
     });
-    Omni.pushNotification({
-      title: 'Bill requested · Table ' + table,
-      msg: t.orders.length + ' orders · ' + Omni.money(t.total) + ' payable',
-      topic: 'waiters'
-    });
-    closeSheet('billSheet');
-    toast('Bill requested — waiter notified for Table ' + table, 'bell');
-    setTimeout(function () {
-      billState.fetchedAt = 0;
-      openSheet('billSheet');
-    }, 300);
   }
 
   function statusLabel(s) {
@@ -3563,31 +3978,32 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   /* ---------- about / find us ---------- */
   function renderAbout() {
     var r = Omni.restaurant();
+    var links = r.links || {};
     $('#aboutTitle').textContent = r.name;
     $('#aboutBody').innerHTML =
       '<div class="about">' +
         '<div class="about__dp">' + logoSVG(72, 'about__logo') + '</div>' +
         '<div class="about__chips">' +
-          '<span class="about__chip">' + icon('star') + r.rating + ' · ' + r.reviews + ' ratings</span>' +
-          '<span class="about__chip">' + icon('clock') + r.hours + '</span>' +
+          '<span class="about__chip">' + icon('star') + esc(r.rating) + ' · ' + esc(r.reviews) + ' ratings</span>' +
+          '<span class="about__chip">' + icon('clock') + esc(r.hours) + '</span>' +
         '</div>' +
         '<p class="about__addr">' + icon('pin') + '<span>' + esc(r.address) + '</span></p>' +
         '<div class="about__links">' +
-          '<a class="link-row link-row--maps" href="' + r.links.maps + '" target="_blank" rel="noopener">' +
+          '<a class="link-row link-row--maps" href="' + esc(safeHref(links.maps)) + '" target="_blank" rel="noopener">' +
             '<span class="link-row__icon">' + icon('pin') + '</span>' +
             '<span class="link-row__text"><b>Google Maps</b><small>Directions, photos and reviews</small></span>' +
             '<span class="link-row__chev">' + icon('chev') + '</span></a>' +
-          '<a class="link-row link-row--ig" href="' + r.links.instagram + '" target="_blank" rel="noopener">' +
+          '<a class="link-row link-row--ig" href="' + esc(safeHref(links.instagram)) + '" target="_blank" rel="noopener">' +
             '<span class="link-row__icon">' + icon('instagram') + '</span>' +
             '<span class="link-row__text"><b>Instagram</b><small>@midlandrestaurant · daily specials</small></span>' +
             '<span class="link-row__chev">' + icon('chev') + '</span></a>' +
-          '<a class="link-row link-row--web" href="' + r.links.website + '" target="_blank" rel="noopener">' +
+          '<a class="link-row link-row--web" href="' + esc(safeHref(links.website)) + '" target="_blank" rel="noopener">' +
             '<span class="link-row__icon">' + icon('globe') + '</span>' +
             '<span class="link-row__text"><b>midlandrestaurant.in</b><small>Branches, bakery and EV charging</small></span>' +
             '<span class="link-row__chev">' + icon('chev') + '</span></a>' +
         '</div>' +
         '<div class="note" style="margin-top:14px">' + icon('info') +
-          '<span>You are ordering at <b>Table ' + table + '</b>. Scan the QR on the table any time to reopen this menu.</span></div>' +
+          '<span>You are ordering at <b>Table ' + esc(table) + '</b>. Scan the QR on the table any time to reopen this menu.</span></div>' +
       '</div>';
   }
 
@@ -3633,7 +4049,30 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     $$('.sheet').forEach(function (s) {
       s.querySelector('.sheet__scrim').addEventListener('click', function () { closeSheet(s.id); });
     });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAllSheets(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { closeAllSheets(); return; }
+      if (e.key !== 'Tab') return;
+      var open = $$('.sheet.is-open').pop();
+      if (!open) return;
+      var f = getFocusable(open);
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !open.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !open.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    });
+    // Fallback for any product image that fails to load (listeners are never inline).
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || !img.tagName || img.tagName !== 'IMG') return;
+      var fb = img.getAttribute('data-fallback');
+      if (fb && img.dataset.fbApplied !== '1') {
+        img.dataset.fbApplied = '1';
+        img.src = fb;
+      }
+    }, true);
 
     $('#cartBody').addEventListener('click', function (e) {
       var step = e.target.closest('[data-sheet-step]');
@@ -3686,10 +4125,20 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     bindSuccess();
     syncStickyTop();
     setTimeout(syncStickyTop, 300);
+    Omni.on('pendingDropped', function (d) {
+      if (!d) return;
+      var what = d.type === 'bill' ? 'bill request' : d.type === 'water' ? 'water request' : 'order';
+      var reason = d.reason === 'rejected' ? 'the kitchen could not accept it' : 'it could not be delivered';
+      toast('An earlier unsent ' + what + ' was not sent — ' + reason + '. Please try again.', 'info');
+    });
     if (Omni.mode() === 'api') {
       Omni.flushPending();
       Omni.refresh(false).then(function (ok) {
-        refreshFailures = ok ? 0 : refreshFailures + 1;
+        refreshFailures = ok ? 0 : 1;
+        if (!ok) {
+          toast('Could not load the menu — check your connection.', 'info');
+          renderMenu();
+        }
         scheduleRefresh();
       });
     }

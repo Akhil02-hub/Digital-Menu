@@ -1,9 +1,14 @@
 -- ============================================================
 -- Omni.sitee · Digital Menu — Neon PostgreSQL schema
--- Run once against your Neon database:
+-- Safe to run on a fresh database and on databases created by
+-- earlier versions of this project (idempotent migrations).
+--
 --   psql "$DATABASE_URL" -f db/schema.sql
 -- ============================================================
 
+-- ------------------------------------------------------------
+-- 1. Base tables (full current shape for new databases)
+-- ------------------------------------------------------------
 create table if not exists restaurants (
   id            serial primary key,
   slug          text unique not null,
@@ -14,6 +19,7 @@ create table if not exists restaurants (
   created_at    timestamptz not null default now()
 );
 
+-- GST is a fixed 5% inclusive component in this product; remove the old column.
 alter table restaurants drop column if exists gst_rate;
 
 -- owner + staff credentials. Passwords are bcrypt hashes, never plaintext.
@@ -50,35 +56,32 @@ create table if not exists menu_items (
   name          text not null,
   description   text,
   price         numeric(10,2) not null check (price >= 0),
-  image_url     text,                          -- external image URL pasted by staff
+  image_url     text,                          -- external http(s) image URL pasted by staff
   is_veg        boolean not null default true,
   is_available  boolean not null default true,
   is_water      boolean not null default false,-- the water-bottle upsell item
-  tag           text,                          -- 'Signature', 'Chef's pick'
+  tag           text,                          -- 'Signature', 'Chef''s pick'
   sort_order    int not null default 0,
   created_at    timestamptz not null default now()
 );
 
 create table if not exists orders (
-  id            serial primary key,
-  restaurant_id int not null references restaurants(id) on delete cascade,
-  table_id      int not null references dining_tables(id),
-  code          text not null,                 -- #1048 shown to the guest
-  type          text not null default 'order' check (type in ('order','water','bill')),
-  status        text not null default 'new' check (status in ('new','preparing','ready','delivered','cancelled')),
-  subtotal      numeric(10,2) not null default 0,
-  tax           numeric(10,2) not null default 0,
-  total         numeric(10,2) not null default 0,
-  note          text,
+  id              serial primary key,
+  restaurant_id   int not null references restaurants(id) on delete cascade,
+  table_id        int not null references dining_tables(id),
+  code            text not null,               -- #1048 shown to the guest (restarts daily)
+  business_date   date not null default ((now() at time zone 'Asia/Kolkata')::date),
+  type            text not null default 'order' check (type in ('order','water','bill')),
+  status          text not null default 'new' check (status in ('new','preparing','ready','delivered','cancelled')),
+  subtotal        numeric(10,2) not null default 0,
+  tax             numeric(10,2) not null default 0,
+  total           numeric(10,2) not null default 0,
+  note            text,
   idempotency_key text,                        -- retries of the same checkout collapse to one row
-  created_at    timestamptz not null default now(),
-  delivered_at  timestamptz
+  request_hash    text,                        -- detects an idempotency key reused with a different payload
+  created_at      timestamptz not null default now(),
+  delivered_at    timestamptz
 );
-
--- order numbers restart at #1 each day: code uniqueness is per restaurant per day
-alter table orders drop constraint if exists orders_restaurant_id_code_key;
-create unique index if not exists idx_orders_day_code
-  on orders (restaurant_id, code, (date_trunc('day', created_at)));
 
 create table if not exists order_items (
   id             serial primary key,
@@ -89,18 +92,69 @@ create table if not exists order_items (
   qty            int not null check (qty > 0)
 );
 
+-- ------------------------------------------------------------
+-- 2. Idempotent upgrades (BEFORE indexes, views and seeds)
+-- ------------------------------------------------------------
+alter table restaurants add column if not exists tagline text;
+alter table restaurants add column if not exists logo_url text;
+alter table restaurants add column if not exists menu_base_url text;
+alter table restaurants add column if not exists created_at timestamptz not null default now();
+
+alter table dining_tables add column if not exists seats int not null default 4;
+alter table dining_tables add column if not exists qr_token text;
+alter table dining_tables add column if not exists created_at timestamptz not null default now();
+update dining_tables
+   set qr_token = 'midland-' || lpad(regexp_replace(table_no, '\D', '', 'g'), 2, '0')
+ where qr_token is null;
+alter table dining_tables alter column qr_token set not null;
+create unique index if not exists dining_tables_qr_token_key on dining_tables (qr_token);
+
+alter table categories add column if not exists sort_order int not null default 0;
+
+alter table menu_items add column if not exists description text;
+alter table menu_items add column if not exists image_url text;
+alter table menu_items add column if not exists is_veg boolean not null default true;
+alter table menu_items add column if not exists is_available boolean not null default true;
+alter table menu_items add column if not exists is_water boolean not null default false;
+alter table menu_items add column if not exists tag text;
+alter table menu_items add column if not exists sort_order int not null default 0;
+alter table menu_items add column if not exists created_at timestamptz not null default now();
+
+alter table orders add column if not exists note text;
+alter table orders add column if not exists delivered_at timestamptz;
+alter table orders add column if not exists idempotency_key text;
+alter table orders add column if not exists request_hash text;
+alter table orders add column if not exists business_date date;
+update orders
+   set business_date = (created_at at time zone 'Asia/Kolkata')::date
+ where business_date is null;
+alter table orders alter column business_date set default ((now() at time zone 'Asia/Kolkata')::date);
+alter table orders alter column business_date set not null;
+
+-- Daily order codes: uniqueness is per restaurant, business day and code.
+-- `business_date` is an immutable date column, so this expression is valid
+-- in PostgreSQL (date_trunc('day', timestamptz) is NOT immutable).
+alter table orders drop constraint if exists orders_restaurant_id_code_key;
+drop index if exists idx_orders_day_code;
+create unique index if not exists idx_orders_business_day_code
+  on orders (restaurant_id, business_date, code);
+
+-- ------------------------------------------------------------
+-- 3. Indexes
+-- ------------------------------------------------------------
 create index if not exists idx_orders_restaurant_created on orders (restaurant_id, created_at desc);
 create unique index if not exists idx_orders_idempotency
   on orders (restaurant_id, idempotency_key) where idempotency_key is not null;
 create index if not exists idx_orders_table_status on orders (table_id, status);
+create index if not exists idx_orders_restaurant_business_date on orders (restaurant_id, business_date);
 create index if not exists idx_menu_items_category on menu_items (restaurant_id, category_id, sort_order);
 
--- ============================================================
--- Business metrics (simple, no analytics warehouse)
--- ============================================================
+-- ------------------------------------------------------------
+-- 4. Business metrics (business-day aware, no analytics warehouse)
+-- ------------------------------------------------------------
 create or replace view v_daily_revenue as
 select restaurant_id,
-       date_trunc('day', created_at)::date as day,
+       business_date as day,
        sum(total)   as revenue,
        count(*)     as order_count
 from orders
@@ -109,20 +163,26 @@ group by 1, 2;
 
 create or replace view v_monthly_revenue as
 select restaurant_id,
-       date_trunc('month', created_at)::date as month,
+       date_trunc('month', business_date)::date as month,
        sum(total)   as revenue,
        count(*)     as order_count
 from orders
 where type = 'order' and status <> 'cancelled'
 group by 1, 2;
 
--- ============================================================
--- Seed (edit to taste, then create hashes with:
---   node -e "console.log(require('bcryptjs').hashSync('staff123', 10))" )
--- ============================================================
+-- ------------------------------------------------------------
+-- 5. Seed (edit to taste, then create password hashes with:
+--      node -e "console.log(require('bcryptjs').hashSync('your-password', 10))"
+--    and insert into staff_users with role staff / owner.)
+-- ------------------------------------------------------------
 insert into restaurants (slug, name, tagline, menu_base_url)
-values ('menudemo', 'Mid-Land Restaurant', 'Kodad · Hyderabad–Vijayawada Highway', 'https://mid-land-menu.vercel.app/')
+values ('menudemo', 'Mid-Land Restaurant', 'Kodad · Hyderabad–Vijayawada Highway', 'https://omni-sitee.vercel.app/')
 on conflict (slug) do nothing;
+
+update restaurants
+   set menu_base_url = 'https://omni-sitee.vercel.app/'
+ where slug = 'menudemo'
+   and menu_base_url = 'https://mid-land-menu.vercel.app/';
 
 -- 16 tables with QR tokens (idempotent; safe to re-run)
 insert into dining_tables (restaurant_id, table_no, seats, qr_token)
@@ -178,20 +238,3 @@ where r.slug = 'menudemo'
   and not exists (
     select 1 from menu_items x where x.restaurant_id = r.id and x.name = m.name
   );
-
--- ============================================================
--- Idempotent upgrades for databases created before these columns existed.
--- Safe to re-run on a fresh database; run this against an existing
--- production database before deploying the current API.
--- ============================================================
-alter table menu_items add column if not exists is_water boolean not null default false;
-alter table menu_items add column if not exists sort_order int not null default 0;
-alter table orders add column if not exists idempotency_key text;
-alter table orders add column if not exists note text;
-alter table orders add column if not exists delivered_at timestamptz;
-
-create unique index if not exists idx_orders_idempotency
-  on orders (restaurant_id, idempotency_key) where idempotency_key is not null;
-create index if not exists idx_orders_restaurant_created on orders (restaurant_id, created_at desc);
-create index if not exists idx_orders_table_status on orders (table_id, status);
-create index if not exists idx_menu_items_category on menu_items (restaurant_id, category_id, sort_order);

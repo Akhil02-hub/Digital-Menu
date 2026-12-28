@@ -1,0 +1,23 @@
+# dependencies (install with `npm ci`)
+node_modules/
+
+# local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Vercel / tooling caches
+.vercel/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# generated load-test / QA artifacts (reports go to the OS temp dir by default)
+test-artifacts/
+.tmp-api-mem/
+
+# logs / OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

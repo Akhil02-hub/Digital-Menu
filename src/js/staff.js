@@ -62,7 +62,15 @@
   function fmtTime(ts) {
     return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   }
-  var STATUS_LABEL = { new: 'New', preparing: 'Preparing', ready: 'Ready', delivered: 'Delivered' };
+  var STATUS_LABEL = { new: 'New', preparing: 'Preparing', ready: 'Ready', delivered: 'Delivered', cancelled: 'Cancelled' };
+  function errText(err) {
+    if (err && err.status === 401) return 'Session expired — sign in again.';
+    if (err && err.status === 403) return 'You do not have permission to do that.';
+    if (err && err.status === 409) return err.message === 'invalid status transition'
+      ? 'That status change is not allowed.' : 'That already exists.';
+    if (err && err.status === 400) return 'Please check the details and try again.';
+    return 'Could not save — check your connection and try again.';
+  }
 
   function toast(msg, kind) {
     var stack = $('#toasts');
@@ -75,16 +83,17 @@
   }
 
   /* ---------- auth ---------- */
-  function bootAuth() {
-    if (Omni.session('staff')) return showApp();
+  var loginBound = false;
+  var appStarted = false;
+  function showLogin() {
     $('#authScreen').style.display = '';
     $('#app').style.display = 'none';
-
+    if (loginBound) return;
+    loginBound = true;
     $('#pwToggle').addEventListener('click', function () {
       var pw = $('#pw');
       pw.type = pw.type === 'password' ? 'text' : 'password';
     });
-
     $('#loginForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var pw = $('#pw').value;
@@ -95,6 +104,8 @@
           showApp();
         } else {
           var err = $('#loginError');
+          var msg = Omni.authError && Omni.authError();
+          if (msg) { var span = err.querySelector('span'); if (span) span.textContent = msg; }
           err.classList.remove('is-on');
           void err.offsetWidth;
           err.classList.add('is-on');
@@ -103,21 +114,41 @@
       });
     });
   }
+  function bootAuth() {
+    $('#authScreen').style.display = 'none';
+    $('#app').style.display = 'none';
+    Omni.checkSession('staff').then(function (ok) {
+      if (ok) showApp();
+      else showLogin();
+    });
+  }
   function logout() {
-    Omni.logout('staff');
-    location.reload();
+    Promise.resolve(Omni.logout('staff')).then(function () { location.reload(); });
+  }
+
+  var refreshFailing = false;
+  function handleRefreshResult(ok) {
+    if (ok) { refreshFailing = false; return; }
+    var err = Omni.lastError && Omni.lastError();
+    if (err && err.status === 401) { showLogin(); return; }
+    // Refresh failing while the session is valid: keep showing the last loaded
+    // data, but tell staff the board may be stale instead of failing silently.
+    if (!refreshFailing) {
+      refreshFailing = true;
+      toast('Connection problem — the board may be out of date.', 'info');
+    }
   }
 
   function showApp() {
     $('#authScreen').style.display = 'none';
     $('#app').style.display = 'grid';
+    if (appStarted) { renderAll(); return; }
+    appStarted = true;
     bindShell();
     renderAll();
-    if (Omni.mode() === 'api') Omni.refresh(true, false);
-    setInterval(function () {
-      if (Omni.mode() === 'api') Omni.refresh(true, false);
-      renderOrders(); renderFeed();
-    }, 10000);
+    if (Omni.mode() === 'api') {
+      Omni.refresh(true, false).then(handleRefreshResult);
+    }
   }
 
   /* ---------- shell ---------- */
@@ -157,18 +188,26 @@
     document.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-act]');
       if (!btn) return;
+      if (btn.disabled) return;
       var id = btn.getAttribute('data-id');
       var act = btn.getAttribute('data-act');
       var o = Omni.orders().filter(function (x) { return x.id === id; })[0];
       if (!o) return;
-      Omni.setStatus(id, act);
-      toast((o.type === 'bill' ? 'Bill settled' : o.type === 'water' ? 'Water delivered' : STATUS_LABEL[act]) + ' · ' + o.code + ' · Table ' + o.table, 'success');
-      Omni.pushNotification({
-        title: o.code + ' ' + (act === 'delivered' ? 'completed' : 'moved to ' + STATUS_LABEL[act]),
-        msg: 'Table ' + o.table + ' · updated by floor staff',
-        topic: 'waiters'
+      btn.disabled = true;
+      Promise.resolve().then(function () { return Omni.setStatus(id, act); }).then(function (updated) {
+        if (!updated) { renderAll(); return; }
+        var label = act === 'cancelled' ? 'Cancelled' : act === 'delivered' && o.type === 'bill' ? 'Bill settled' : act === 'delivered' && o.type === 'water' ? 'Water delivered' : STATUS_LABEL[act];
+        toast(label + ' · ' + o.code + ' · Table ' + o.table, 'success');
+        Omni.pushNotification({
+          title: o.code + ' ' + (act === 'delivered' ? 'completed' : act === 'cancelled' ? 'cancelled' : 'moved to ' + STATUS_LABEL[act]),
+          msg: 'Table ' + o.table + ' · updated by floor staff',
+          topic: 'waiters'
+        });
+        renderAll();
+      }).catch(function (err) {
+        toast(errText(err), 'info');
+        renderAll();
       });
-      renderAll();
     });
 
     // menu actions
@@ -180,10 +219,15 @@
       if (del) {
         var id = del.getAttribute('data-del');
         if (confirmDelete === id) {
-          Omni.deleteItem(id);
-          confirmDelete = null;
-          toast('Item removed from the menu', 'success');
-          renderMenu();
+          Promise.resolve().then(function () { return Omni.deleteItem(id); }).then(function () {
+            confirmDelete = null;
+            toast('Item removed from the menu', 'success');
+            renderMenu();
+          }).catch(function (err) {
+            confirmDelete = null;
+            toast(errText(err), 'info');
+            renderMenu();
+          });
         } else {
           confirmDelete = id;
           renderMenu();
@@ -195,10 +239,16 @@
       var sw = e.target.closest('[data-availability]');
       if (!sw) return;
       var id = sw.getAttribute('data-availability');
-      Omni.setAvailability(id, sw.checked);
+      var want = sw.checked;
       var it = Omni.item(id);
-      toast(it.name + (sw.checked ? ' is available' : ' marked unavailable'), sw.checked ? 'success' : 'info');
-      renderMenu();
+      sw.disabled = true;
+      Promise.resolve().then(function () { return Omni.setAvailability(id, want); }).then(function () {
+        toast((it ? it.name : 'Item') + (want ? ' is available' : ' marked unavailable'), want ? 'success' : 'info');
+        renderMenu();
+      }).catch(function (err) {
+        toast(errText(err), 'info');
+        renderMenu();
+      });
     });
 
     // qr actions
@@ -215,19 +265,41 @@
     $('#tableForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var n = $('#fTable').value;
-      var t = Omni.addTable(n);
-      if (!t) { toast('Table ' + n + ' already exists', 'info'); return; }
-      closeModal('tableModal');
-      $('#fTable').value = '';
-      toast('QR code created for Table ' + t, 'success');
-      renderQr();
+      var btn = e.target.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      Promise.resolve().then(function () { return Omni.addTable(n, 4); }).then(function (t) {
+        if (btn) btn.disabled = false;
+        if (!t) { toast('Table ' + n + ' already exists or is invalid', 'info'); return; }
+        closeModal('tableModal');
+        $('#fTable').value = '';
+        toast('QR code created for Table ' + t, 'success');
+        renderQr();
+      }).catch(function (err) {
+        if (btn) btn.disabled = false;
+        toast(errText(err), 'info');
+      });
     });
 
-    // settings
-    $('#resetBtn').addEventListener('click', function () {
-      Omni.reset();
-      toast('Demo data reset', 'success');
-      renderAll();
+    // settings — demo reset only exists in the local demo build
+    var resetBtn = $('#resetBtn');
+    if (resetBtn) {
+      if (Omni.mode() === 'api') {
+        var demoCard = resetBtn.closest('.card');
+        if (demoCard) demoCard.style.display = 'none';
+        else resetBtn.style.display = 'none';
+      } else {
+        resetBtn.addEventListener('click', function () {
+          Omni.reset();
+          toast('Demo data reset', 'success');
+          renderAll();
+        });
+      }
+    }
+    Omni.on('unauthorized', function () {
+      if ($('#app').style.display !== 'none') {
+        showLogin();
+        toast('Session expired — sign in again.', 'info');
+      }
     });
 
     // modals
@@ -291,37 +363,36 @@
 
   /* ---------- order cards ---------- */
   function orderCard(o) {
-    var cls = o.type === 'order' ? o.status : (o.type === 'bill' ? 'bill' : 'water');
-    var badge = o.type === 'bill'
-      ? '<span class="badge badge--bill"><i></i>Bill request</span>'
-      : o.type === 'water'
-        ? '<span class="badge badge--water"><i></i>Water request</span>'
-        : '<span class="badge badge--' + o.status + '"><i></i>' + STATUS_LABEL[o.status] + '</span>';
+    var cls = o.type === 'order' ? esc(o.status) : (o.type === 'bill' ? 'bill' : 'water');
+    var bad = o.type !== 'order' ? (o.type === 'bill' ? 'bill' : 'water') : (o.status === 'cancelled' ? 'cancelled' : o.status);
+    var badgeText = o.type === 'bill' ? 'Bill request' : o.type === 'water' ? 'Water request' : (STATUS_LABEL[o.status] || esc(o.status));
+    var badge = '<span class="badge badge--' + esc(bad) + '"><i></i>' + badgeText + '</span>';
 
     var oItems = o.items || [];
     var items = '';
     if (oItems.length) {
       items = '<ul class="order-items">' + oItems.map(function (l) {
-        return '<li><span><span class="qty">' + l.qty + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
+        return '<li><span><span class="qty">' + esc(l.qty) + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
           '<span class="line-total">' + Omni.money(l.price * l.qty) + '</span></li>';
       }).join('') + '</ul>';
     } else {
-      var t = Omni.ordersForTable(o.table, new Date().setHours(0, 0, 0, 0));
-      var tot = t.reduce(function (a, b) { return a + b.total; }, 0);
+      var t = Omni.ordersForTable(o.table, Omni.openBillSince());
       items = '<div class="order-items" style="display:block">' +
         '<div style="font-size:12.5px;color:var(--muted)">Guest asked for the bill · ' + t.length + ' order' + (t.length === 1 ? '' : 's') + ' on this table</div></div>';
     }
 
     var actions = '';
-    if (o.status !== 'delivered') {
+    if (o.status === 'cancelled') {
+      actions += '<span class="badge badge--cancelled"><i></i>Cancelled</span>';
+    } else if (o.status !== 'delivered') {
       if (o.type === 'order') {
-        if (o.status === 'new') actions += '<button class="btn btn--sm" data-act="preparing" data-id="' + o.id + '">' + ic('play', 13) + 'Start preparing</button>';
-        if (o.status === 'preparing') actions += '<button class="btn btn--sm" data-act="ready" data-id="' + o.id + '">Mark ready</button>';
-        if (o.status === 'ready') actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">' + ic('check', 13) + 'Delivered</button>';
+        if (o.status === 'new') actions += '<button class="btn btn--sm" data-act="preparing" data-id="' + esc(o.id) + '">' + ic('play', 13) + 'Start preparing</button>';
+        if (o.status === 'preparing') actions += '<button class="btn btn--sm" data-act="ready" data-id="' + esc(o.id) + '">Mark ready</button>';
+        if (o.status === 'ready') actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">' + ic('check', 13) + 'Delivered</button>';
       } else if (o.type === 'water') {
-        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">' + ic('check', 13) + 'Water delivered</button>';
+        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">' + ic('check', 13) + 'Water delivered</button>';
       } else {
-        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">' + ic('check', 13) + 'Settle bill</button>';
+        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">' + ic('check', 13) + 'Settle bill</button>';
       }
     } else {
       actions += '<span class="badge badge--delivered"><i></i>Done</span>';
@@ -329,8 +400,8 @@
 
     return '<article class="order-card order-card--' + cls + '">' +
       '<div class="order-card__top">' +
-        '<div><div class="order-no">' + o.code + '</div>' +
-          '<span class="order-table">' + ic('pin', 12) + 'Table ' + o.table + '</span></div>' +
+        '<div><div class="order-no">' + esc(o.code) + '</div>' +
+          '<span class="order-table">' + ic('pin', 12) + 'Table ' + esc(o.table) + '</span></div>' +
         '<div style="text-align:right"><div class="order-time">' + timeAgo(o.createdAt) + '<br>' + fmtTime(o.createdAt) + '</div>' +
         '<div style="margin-top:6px">' + badge + '</div></div>' +
       '</div>' +
@@ -343,27 +414,29 @@
     '</article>';
   }
   function billFor(table) {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
-    return Omni.ordersForTable(table, start.getTime()).reduce(function (a, b) { return a + b.total; }, 0);
+    return Omni.ordersForTable(table, Omni.openBillSince()).reduce(function (a, b) { return a + b.total; }, 0);
   }
 
+  function isOpen(o) { return o.status !== 'delivered' && o.status !== 'cancelled'; }
+
   function visibleOrders(filter, queryText) {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
+    var start = Omni.startOfToday();
     return Omni.orders().filter(function (o) {
-      if (filter === 'active') return o.status !== 'delivered';
-      if (filter === 'delivered') return o.status === 'delivered' && o.createdAt >= start.getTime();
-      return o.createdAt >= start.getTime() || o.status !== 'delivered';
+      if (filter === 'active') return isOpen(o);
+      if (filter === 'delivered') return o.status === 'delivered' && o.createdAt >= start;
+      if (filter === 'cancelled') return o.status === 'cancelled' && o.createdAt >= start;
+      return o.createdAt >= start || isOpen(o);
     }).filter(function (o) {
       if (!queryText) return true;
-      return (o.code + ' ' + o.table).toLowerCase().indexOf(queryText) > -1;
+      return (String(o.code) + ' ' + String(o.table)).toLowerCase().indexOf(queryText) > -1;
     });
   }
 
   function renderOrders() {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
+    var start = Omni.startOfToday();
     var list = Omni.orders().filter(function (o) {
-      if (dashFilter === 'active') return o.status !== 'delivered';
-      return o.createdAt >= start.getTime() || o.status !== 'delivered';
+      if (dashFilter === 'active') return isOpen(o);
+      return o.createdAt >= start || isOpen(o);
     });
     var map = { dashboard: '#dashOrders', orders: '#ordersList' };
     Object.keys(map).forEach(function (k) {
@@ -394,6 +467,7 @@
 
   /* ---------- notifications ---------- */
   function seedFeed() {
+    if (Omni.mode() === 'api') return;
     if (Omni.notifications().length) return;
     var recent = Omni.orders().filter(function (o) { return o.type === 'order'; }).slice(0, 4);
     recent.forEach(function (o) {
@@ -426,26 +500,26 @@
     var items = Omni.items();
     var cats = Omni.categories();
     var catName = function (id) {
-      var c = cats.filter(function (x) { return x.id === id; })[0];
+      var c = cats.filter(function (x) { return String(x.id) === String(id); })[0];
       return c ? c.name : id;
     };
     var rows = items.filter(function (i) {
       if (!menuQuery) return true;
-      return (i.name + ' ' + i.desc + ' ' + catName(i.category)).toLowerCase().indexOf(menuQuery) > -1;
+      return (String(i.name) + ' ' + String(i.desc || '') + ' ' + String(catName(i.category))).toLowerCase().indexOf(menuQuery) > -1;
     });
     $('#menuSub').textContent = items.filter(function (i) { return i.available; }).length + ' of ' + items.length + ' items available · edits go live instantly';
     $('#menuTable').innerHTML = rows.length ? rows.map(function (i) {
       var deleting = confirmDelete === String(i.id);
       return '<tr>' +
-        '<td><div class="tbl__dish"><div class="tbl__thumb"><img src="' + Omni.itemImage(i) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+        '<td><div class="tbl__dish"><div class="tbl__thumb"><img src="' + esc(Omni.itemImage(i)) + '" alt="" loading="lazy" data-fallback="' + esc(Omni.fallbackSVG()) + '"></div>' +
           '<div><div class="tbl__name">' + esc(i.name) + '</div><div class="tbl__cat">' + esc((i.desc || '').slice(0, 46)) + (i.desc && i.desc.length > 46 ? '…' : '') + '</div></div></div></td>' +
         '<td>' + esc(catName(i.category)) + '</td>' +
         '<td class="num">' + Omni.money(i.price) + '</td>' +
-        '<td><label class="switch"><input type="checkbox" data-availability="' + i.id + '"' + (i.available ? ' checked' : '') + '>' +
+        '<td><label class="switch"><input type="checkbox" data-availability="' + esc(i.id) + '"' + (i.available ? ' checked' : '') + '>' +
           '<span class="switch__track"></span><span class="switch__label">' + (i.available ? 'Available' : 'Off') + '</span></label></td>' +
         '<td><div class="tbl__actions">' +
-          '<button class="btn btn--soft btn--sm" data-edit="' + i.id + '">' + ic('edit', 13) + 'Edit</button>' +
-          '<button class="btn ' + (deleting ? 'btn--danger' : 'btn--soft') + ' btn--sm" data-del="' + i.id + '">' + ic('trash', 13) + (deleting ? 'Confirm' : '') + '</button>' +
+          '<button class="btn btn--soft btn--sm" data-edit="' + esc(i.id) + '">' + ic('edit', 13) + 'Edit</button>' +
+          '<button class="btn ' + (deleting ? 'btn--danger' : 'btn--soft') + ' btn--sm" data-del="' + esc(i.id) + '">' + ic('trash', 13) + (deleting ? 'Confirm' : '') + '</button>' +
         '</div></td>' +
       '</tr>';
     }).join('') : '<tr><td colspan="5"><div class="empty" style="border:0;padding:28px"><h3>No items match</h3><p>Try a different search.</p></div></td></tr>';
@@ -459,7 +533,7 @@
     $('#fDesc').value = item ? item.desc : '';
     $('#fPrice').value = item ? item.price : '';
     $('#fCat').innerHTML = Omni.categories().map(function (c) {
-      return '<option value="' + c.id + '"' + (item && item.category === c.id ? ' selected' : '') + '>' + c.name + '</option>';
+      return '<option value="' + esc(c.id) + '"' + (item && String(item.category) === String(c.id) ? ' selected' : '') + '>' + esc(c.name) + '</option>';
     }).join('');
     $('#fImage').value = item && item.image ? item.image : '';
     $('#fVeg').checked = item ? !!item.veg : true;
@@ -470,31 +544,49 @@
   }
 
   var imgTimer = null;
+  function setPreviewNode(node, fallbackText) {
+    var box = $('#imgPreview');
+    box.textContent = '';
+    if (node) box.appendChild(node);
+    else box.textContent = fallbackText;
+  }
+  function previewImg(src) {
+    var img = document.createElement('img');
+    img.alt = 'Preview';
+    img.src = src;
+    return img;
+  }
   function validateImage(url) {
     clearTimeout(imgTimer);
     if (!url) {
       hideImageState('');
       return;
     }
+    var safe = Omni.safeUrl ? Omni.safeUrl(url) : '';
+    if (!safe) {
+      setHint('Use a full image URL starting with https://', 'error');
+      setPreviewNode(null, 'Paste a direct image link');
+      return;
+    }
     var pageLike = /(pinterest\.[a-z.]+\/pin|unsplash\.com\/photos|google\.[a-z.]+\/search|instagram\.com\/p\/|imgur\.com\/a\/|facebook\.com\/photo)/i;
-    var hint = $('#imgHint');
-    if (pageLike.test(url)) {
+    if (pageLike.test(safe)) {
       setHint('That is a web page, not an image file. Open the image, then copy the direct link (ending in .jpg / .png).', 'error');
-      $('#imgPreview').innerHTML = '<span>Paste a direct image link</span>';
+      setPreviewNode(null, 'Paste a direct image link');
       return;
     }
     setHint('Checking image…', '');
     imgTimer = setTimeout(function () {
       var probe = new Image();
       probe.onload = function () {
-        $('#imgPreview').innerHTML = '<img src="' + url + '" alt="Preview">';
+        var img = previewImg(safe);
+        setPreviewNode(img, '');
         setHint('Image loaded · ' + probe.naturalWidth + ' × ' + probe.naturalHeight + 'px', 'ok');
       };
       probe.onerror = function () {
-        $('#imgPreview').innerHTML = '<span>Could not load — fallback will be used</span>';
+        setPreviewNode(null, 'Could not load — fallback will be used');
         setHint('This URL did not load as an image. The card will show a fallback photo until it works.', 'error');
       };
-      probe.src = url;
+      probe.src = safe;
     }, 420);
   }
   function setHint(text, kind) {
@@ -503,7 +595,7 @@
     h.className = 'field__hint' + (kind ? ' is-' + kind : '');
   }
   function hideImageState(src) {
-    $('#imgPreview').innerHTML = src ? '<img src="' + src + '" alt="Preview">' : '<span>Image preview</span>';
+    setPreviewNode(src ? previewImg(src) : null, 'Image preview');
     setHint('Paste a direct image link. Leave empty to use the bundled photo.', '');
   }
 
@@ -511,44 +603,63 @@
     e.preventDefault();
     var id = $('#fId').value;
     var url = $('#fImage').value.trim();
+    var category = $('#fCat').value;
+    var price = Number($('#fPrice').value);
+    var name = $('#fName').value.trim();
+    if (!name) { toast('Enter an item name', 'info'); $('#fName').focus(); return; }
+    if (!category) { toast('Choose a category', 'info'); $('#fCat').focus(); return; }
+    if (!Number.isFinite(price) || price < 0 || price > 100000) { toast('Enter a valid price', 'info'); $('#fPrice').focus(); return; }
+    if (url && Omni.safeUrl && !Omni.safeUrl(url)) { toast('Image URL must start with http(s)://', 'info'); $('#fImage').focus(); return; }
     var patch = {
-      name: $('#fName').value.trim(),
+      name: name,
       desc: $('#fDesc').value.trim(),
-      price: Number($('#fPrice').value) || 0,
-      category: $('#fCat').value,
+      price: Math.round(price * 100) / 100,
+      category: category,
       veg: $('#fVeg').checked,
       available: $('#fAvailable').checked
     };
     if (id) patch.id = id;
     if (url) patch.image = url;
     else if (id) patch.image = '';
-    if (!patch.name) return;
-    Omni.saveItem(patch);
-    closeModal('itemModal');
-    toast((id ? 'Updated' : 'Added') + ' · ' + patch.name + ' is live on the menu', 'success');
-    renderMenu();
+    var btn = e.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    Promise.resolve().then(function () { return Omni.saveItem(patch); }).then(function () {
+      if (btn) btn.disabled = false;
+      closeModal('itemModal');
+      toast((id ? 'Updated' : 'Added') + ' · ' + patch.name + ' is live on the menu', 'success');
+      renderMenu();
+    }).catch(function (err) {
+      if (btn) btn.disabled = false;
+      toast(errText(err), 'info');
+    });
   }
 
   /* ---------- qr ---------- */
   function qrMarkup(table, size) {
     var qr = (window.TABLE_QR || {})[table];
     if (!qr) return '';
-    return '<svg viewBox="0 0 ' + qr.size + ' ' + qr.size + '" shape-rendering="crispEdges" role="img" aria-label="QR code for table ' + table + '">' +
+    return '<svg viewBox="0 0 ' + qr.size + ' ' + qr.size + '" shape-rendering="crispEdges" role="img" aria-label="QR code for table ' + esc(table) + '">' +
       '<rect width="' + qr.size + '" height="' + qr.size + '" fill="#fff"></rect>' +
       '<path d="' + qr.path + '" fill="#244B3B"></path></svg>';
   }
+  function qrUrlFor(table) {
+    var base = String(Omni.settings().menuBaseUrl || '').trim();
+    if (base && Omni.safeUrl) base = Omni.safeUrl(base) || '';
+    var sep = base.indexOf('?') > -1 ? '&' : '?';
+    return base.replace(/\/+$/, '') + sep + 'table=' + encodeURIComponent(table);
+  }
   function renderQr() {
-    var base = Omni.settings().menuBaseUrl;
     var html = Omni.tables().map(function (t) {
-      var qr = (window.TABLE_QR || {})[t.table];
-      var url = (qr && qr.url) || (base + '?table=' + t.table);
+      var table = String(t.table);
+      var url = qrUrlFor(table);
+      var qrSvg = qrMarkup(table);
       return '<div class="qr-card">' +
-        '<div class="qr-card__code">' + qrMarkup(t.table) + '</div>' +
-        '<div><div class="qr-card__table">Table ' + t.table + '</div>' +
-        '<div class="qr-card__link">' + esc(url.replace('https://', '')) + '</div></div>' +
+        '<div class="qr-card__code">' + (qrSvg || '<span style="font-size:12px;color:var(--muted)">QR artwork unavailable for this table token — copy the link to generate one.</span>') + '</div>' +
+        '<div><div class="qr-card__table">Table ' + esc(table) + '</div>' +
+        '<div class="qr-card__link">' + esc(url.replace(/^https:\/\//, '')) + '</div></div>' +
         '<div class="qr-card__actions">' +
-          '<button class="btn btn--soft btn--sm" data-qr-download="' + t.table + '">' + ic('download', 13) + 'SVG</button>' +
-          '<button class="btn btn--soft btn--sm" data-qr-copy="' + t.table + '">' + ic('copy', 13) + 'Link</button>' +
+          (qrSvg ? '<button class="btn btn--soft btn--sm" data-qr-download="' + esc(table) + '">' + ic('download', 13) + 'SVG</button>' : '') +
+          '<button class="btn btn--soft btn--sm" data-qr-copy="' + esc(table) + '">' + ic('copy', 13) + 'Link</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -559,7 +670,7 @@
   }
   function downloadQr(table) {
     var qr = (window.TABLE_QR || {})[table];
-    if (!qr) return;
+    if (!qr) { toast('QR artwork is not bundled for this table', 'info'); return; }
     var svg = '<?xml version="1.0" encoding="UTF-8"?>' +
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + qr.size + ' ' + qr.size + '" width="600" height="600" shape-rendering="crispEdges">' +
       '<rect width="' + qr.size + '" height="' + qr.size + '" fill="#ffffff"/><path d="' + qr.path + '" fill="#244B3B"/></svg>';
@@ -573,8 +684,7 @@
     } catch (e) { toast('Download blocked in this preview', 'info'); }
   }
   function copyQrLink(table) {
-    var qr = (window.TABLE_QR || {})[table];
-    var url = (qr && qr.url) || (Omni.settings().menuBaseUrl + '?table=' + table);
+    var url = qrUrlFor(table);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(function () { toast('Menu link copied', 'success'); })
         .catch(function () { toast(url, 'info'); });
@@ -598,11 +708,24 @@
 
   /* ---------- boot ---------- */
   function start() {
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || !img.tagName || img.tagName !== 'IMG') return;
+      var fb = img.getAttribute('data-fallback');
+      if (fb && img.dataset && img.dataset.fbApplied !== '1') {
+        img.dataset.fbApplied = '1';
+        img.src = fb;
+      }
+    }, true);
     bootAuth();
     seedFeed();
     // live cross-panel updates
     window.addEventListener('storage', function () { renderAll(); });
-    setInterval(function () { renderOrders(); renderFeed(); }, 45000);
+    setInterval(function () {
+      if (!appStarted) return;
+      if (Omni.mode() === 'api') Omni.refresh(true, false).then(handleRefreshResult);
+      renderOrders(); renderFeed();
+    }, 10000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();

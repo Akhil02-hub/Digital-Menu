@@ -10,9 +10,56 @@
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
   /* ---------- table from QR ---------- */
+  function normalizeTableValue(raw) {
+    if (raw == null) return '';
+    var s = String(raw).trim();
+    if (!/^\d{1,3}$/.test(s)) return '';
+    var n = Number(s);
+    if (!Number.isInteger(n) || n < 1 || n > 99) return '';
+    return ('0' + n).slice(-2);
+  }
+  function showTableProblem(message) {
+    document.body.innerHTML =
+      '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F7F4ED;color:#1F2A24;font-family:system-ui,-apple-system,Segoe UI,sans-serif">' +
+        '<div style="max-width:420px;text-align:center;background:#fff;border:1px solid #E5DFD2;border-radius:20px;padding:32px 26px">' +
+          '<h1 style="font-family:Georgia,serif;font-size:22px;margin:0 0 10px">Table not recognised</h1>' +
+          '<p style="margin:0;color:#5D685F;line-height:1.55">' + esc(message) + '</p>' +
+        '</div>' +
+      '</main>';
+  }
   var qs = new URLSearchParams(location.search);
-  var table = (qs.get('table') || '04').replace(/\D/g, '') || '04';
-  table = (table.length === 1 ? '0' : '') + table;
+  var table = normalizeTableValue(qs.get('table'));
+  var rawToken = qs.get('token') || '';
+  if (!rawToken) {
+    var pathMatch = /^\/q\/([^/]+)\/?$/.exec(location.pathname || '');
+    if (pathMatch) {
+      try { rawToken = decodeURIComponent(pathMatch[1]); } catch (e) { rawToken = pathMatch[1]; }
+    }
+  }
+  if (!table && rawToken) {
+    var tokenMatch = /^midland-(\d{1,2})$/i.exec(rawToken);
+    if (tokenMatch) table = normalizeTableValue(tokenMatch[1]);
+  }
+  if (!table) {
+    if (rawToken && Omni.mode && Omni.mode() === 'api') {
+      document.body.innerHTML = '<main style="min-height:100vh;display:grid;place-items:center;padding:24px;background:#F7F4ED;color:#5D685F;font-family:system-ui,sans-serif">Loading your table…</main>';
+      fetch('/api/tables?token=' + encodeURIComponent(rawToken), { headers: { accept: 'application/json' } })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          var t = res && res.table ? normalizeTableValue(res.table.table || res.table.table_no || res.table) : '';
+          if (t) { location.replace('/?table=' + encodeURIComponent(t)); return; }
+          showTableProblem('This QR link is invalid or has expired. Please scan the QR code on your table again.');
+        })
+        .catch(function () {
+          showTableProblem('We could not verify this QR link right now. Check your connection and scan the QR code on your table again.');
+        });
+      return;
+    }
+    showTableProblem(rawToken
+      ? 'This QR link is invalid or has expired. Please scan the QR code on your table again.'
+      : 'This menu link is missing a table number. Please scan the QR code on your table.');
+    return;
+  }
   var CART_KEY = 'omni.cart.' + table;
   var SESSION_KEY = 'omni.session.orders.' + table;
   var VISIT_KEY = 'omni.visit.' + table;
@@ -162,28 +209,35 @@
   }
 
   /* ---------- header / hero ---------- */
+  function safeHref(url) {
+    return Omni.safeUrl ? (Omni.safeUrl(url) || '#') : '#';
+  }
   function renderChrome() {
     var r = Omni.restaurant();
+    var links = r.links || {};
+    var tagline = String(r.tagline || '');
+    var mapsHref = safeHref(links.maps);
+    var igHref = safeHref(links.instagram);
     $('#brandLogo').innerHTML = logoSVG(42, 'brand-logo__svg');
     $('#brandName').textContent = r.name;
-    $('#brandSub').innerHTML = 'Table <b>' + table + '</b> &middot; ' + (r.tagline.split('·')[0] || 'Kodad').trim();
+    $('#brandSub').innerHTML = 'Table <b>' + esc(table) + '</b> &middot; ' + esc((tagline.split('·')[0] || 'Kodad').trim());
     $('#heroTitle').textContent = r.welcome;
     $('#heroDesc').textContent = r.hero;
-    $('#heroEyebrow').innerHTML = '<span class="dot"></span>Now serving &middot; Table ' + table;
+    $('#heroEyebrow').innerHTML = '<span class="dot"></span>Now serving &middot; Table ' + esc(table);
     $('#heroImg').src = (window.FOOD_IMAGES && window.FOOD_IMAGES.hero) || '';
     $('#heroImg').alt = r.name + ' signature biryani';
     $('#heroMeta').innerHTML =
-      '<span class="hero__chip">' + icon('clock') + 'Open ' + r.hours + '</span>' +
-      '<span class="hero__chip">' + icon('star') + r.rating + ' &middot; ' + r.reviews + ' ratings</span>' +
+      '<span class="hero__chip">' + icon('clock') + 'Open ' + esc(r.hours) + '</span>' +
+      '<span class="hero__chip">' + icon('star') + esc(r.rating) + ' &middot; ' + esc(r.reviews) + ' ratings</span>' +
       '<span class="hero__chip">' + icon('pin') + 'Kodad, Suryapet</span>';
     $('#heroLinks').innerHTML =
-      '<a class="hero__link" href="' + r.links.maps + '" target="_blank" rel="noopener">' + icon('pin') + 'Google Maps</a>' +
-      '<a class="hero__link" href="' + r.links.instagram + '" target="_blank" rel="noopener">' + icon('instagram') + 'Instagram</a>';
+      '<a class="hero__link" href="' + esc(mapsHref) + '" target="_blank" rel="noopener">' + icon('pin') + 'Google Maps</a>' +
+      '<a class="hero__link" href="' + esc(igHref) + '" target="_blank" rel="noopener">' + icon('instagram') + 'Instagram</a>';
     $('#dpMark').innerHTML = logoSVG(34, 'oc-dp__svg');
-    $('#ocMaps').href = r.links.maps;
-    $('#ocIg').href = r.links.instagram;
+    $('#ocMaps').href = mapsHref;
+    $('#ocIg').href = igHref;
     $('#footerName').textContent = r.name + ' · Table ' + table;
-    $('#footerMeta').textContent = r.tagline + ' · Open ' + r.hours;
+    $('#footerMeta').textContent = tagline + ' · Open ' + r.hours;
     $('#cartSub').textContent = 'Table ' + table + ' · sent straight to the kitchen';
     $('#billSub').textContent = 'Live running total · Table ' + table;
     document.title = r.name + ' · Table ' + table + ' · Digital Menu';
@@ -195,19 +249,48 @@
   }
 
   /* ---------- menu rendering ---------- */
+  function safeImageSrc(src) { return Omni.safeImageUrl ? (Omni.safeImageUrl(src) || '') : ''; }
+  function fallbackAttr() { return ' data-fallback="' + esc(Omni.fallbackSVG()) + '"'; }
   function renderMenu() {
     var cats = Omni.categories();
     var items = Omni.items();
     var html = '';
+    var known = {};
     cats.forEach(function (cat, idx) {
-      var list = items.filter(function (i) { return i.category === cat.id; });
+      known[String(cat.id)] = true;
+      var list = items.filter(function (i) { return String(i.category) === String(cat.id); });
       if (!list.length) return;
-      html += '<section class="menu-section" id="sec-' + cat.id + '" data-cat="' + cat.id + '">' +
-        '<div class="sec-head"><h2 class="sec-title">' + cat.name + '</h2>' +
+      html += '<section class="menu-section" id="sec-' + esc(cat.id) + '" data-cat="' + esc(cat.id) + '">' +
+        '<div class="sec-head"><h2 class="sec-title">' + esc(cat.name) + '</h2>' +
         '<span class="sec-count">' + list.length + ' items</span></div>' +
         '<div class="grid">' + list.map(function (item, i) { return card(item, i, idx); }).join('') + '</div></section>';
     });
+    var more = items.filter(function (i) { return !known[String(i.category)]; });
+    if (more.length) {
+      html += '<section class="menu-section" id="sec-__more" data-cat="__more">' +
+        '<div class="sec-head"><h2 class="sec-title">More</h2>' +
+        '<span class="sec-count">' + more.length + ' items</span></div>' +
+        '<div class="grid">' + more.map(function (item, i) { return card(item, i, cats.length); }).join('') + '</div></section>';
+    }
+    if (!html) {
+      var failed = Omni.mode() === 'api' && Omni.lastError && Omni.lastError();
+      if (Omni.mode() === 'api') {
+        html = '<div class="empty" style="margin:40px auto;max-width:420px"><div class="empty__icon">' + icon('bag') + '</div>' +
+          '<h3>' + (failed ? 'Menu unavailable' : 'Loading the menu…') + '</h3>' +
+          '<p>' + (failed ? 'We could not reach the kitchen menu. Check your connection and try again.' : 'Fetching today’s dishes from the kitchen.') + '</p>' +
+          (failed ? '<button class="btn btn--soft" id="retryMenu" type="button">Try again</button>' : '') + '</div>';
+      } else {
+        html = '<div class="empty" style="margin:40px auto;max-width:420px"><h3>Menu is empty</h3><p>No dishes are configured yet.</p></div>';
+      }
+    }
     $('#menuWrap').innerHTML = html;
+    var retry = $('#retryMenu');
+    if (retry) retry.addEventListener('click', function () {
+      retry.disabled = true; retry.textContent = 'Loading…';
+      Omni.refresh(false).then(function (ok) {
+        if (!ok) { toast('Still offline — please try again.', 'info'); renderMenu(); }
+      });
+    });
     bindCards();
     observeSections();
     syncAll(false);
@@ -215,9 +298,10 @@
 
   function card(item, i, sectionIdx) {
     var out = !item.available;
-    return '<article class="food-card' + (out ? ' is-out' : '') + (item.tag ? ' is-featured' : '') + '" data-item="' + item.id + '" data-name="' + esc(item.name.toLowerCase()) + '">' +
-      '<button class="card-media is-loading" data-open="' + item.id + '" aria-label="View ' + esc(item.name) + ' details">' +
-        '<img src="' + Omni.itemImage(item) + '" alt="' + esc(item.name) + '" loading="lazy" decoding="async" onload="this.parentNode.classList.remove(\'is-loading\')" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\';this.parentNode.classList.remove(\'is-loading\')">' +
+    var imgSrc = Omni.itemImage(item);
+    return '<article class="food-card' + (out ? ' is-out' : '') + (item.tag ? ' is-featured' : '') + '" data-item="' + esc(item.id) + '" data-name="' + esc(String(item.name || '').toLowerCase()) + '">' +
+      '<button class="card-media is-loading" data-open="' + esc(item.id) + '" aria-label="View ' + esc(item.name) + ' details">' +
+        '<img src="' + esc(imgSrc) + '" alt="' + esc(item.name) + '" loading="lazy" decoding="async"' + fallbackAttr() + '>' +
         (out ? '<div class="sold-out"><span>Sold out</span></div>' : '') +
       '</button>' +
       '<div class="card-body">' +
@@ -229,7 +313,7 @@
         '<p class="dish-desc">' + esc(item.desc) + '</p>' +
         '<div class="card-foot">' +
           '<div class="price">' + Omni.money(item.price) + '</div>' +
-          '<div class="card-action" data-action-for="' + item.id + '">' + actionHTML(item) + '</div>' +
+          '<div class="card-action" data-action-for="' + esc(item.id) + '">' + actionHTML(item) + '</div>' +
         '</div>' +
       '</div>' +
     '</article>';
@@ -240,12 +324,12 @@
     if (!item.available) return '<button class="add-btn" disabled>Sold out</button>';
     if (q > 0) {
       return '<div class="stepper">' +
-        '<button data-step="-1" data-id="' + item.id + '" aria-label="Remove one ' + esc(item.name) + '">' + icon('minus') + '</button>' +
+        '<button data-step="-1" data-id="' + esc(item.id) + '" aria-label="Remove one ' + esc(item.name) + '">' + icon('minus') + '</button>' +
         '<span class="stepper__qty">' + q + '</span>' +
-        '<button data-step="1" data-id="' + item.id + '" aria-label="Add one ' + esc(item.name) + '">' + icon('plus') + '</button>' +
+        '<button data-step="1" data-id="' + esc(item.id) + '" aria-label="Add one ' + esc(item.name) + '">' + icon('plus') + '</button>' +
       '</div>';
     }
-    return '<button class="add-btn" data-add="' + item.id + '"><span class="add-btn__label">Add</span>' +
+    return '<button class="add-btn" data-add="' + esc(item.id) + '"><span class="add-btn__label">Add</span>' +
       '<svg class="add-btn__plus" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>';
   }
 
@@ -360,7 +444,7 @@
     var dy = (b.top + b.height / 2) - (a.top + a.height / 2);
     var thumb = document.createElement('div');
     thumb.className = 'fly-thumb';
-    if (item) thumb.style.backgroundImage = 'url("' + Omni.itemImage(item) + '")';
+    if (item) thumb.style.backgroundImage = 'url("' + String(Omni.itemImage(item)).replace(/["\\\n\r]/g, '') + '")';
     thumb.innerHTML = '<i>+1</i>';
     thumb.style.left = (a.left + a.width / 2 - 22) + 'px';
     thumb.style.top = (a.top + a.height / 2 - 22) + 'px';
@@ -423,7 +507,11 @@
       if (!box || !box.classList) return;
       if (img.complete && img.naturalWidth) { box.classList.remove('is-loading'); return; }
       img.addEventListener('load', function () { box.classList.remove('is-loading'); }, { once: true });
-      img.addEventListener('error', function () { box.classList.remove('is-loading'); }, { once: true });
+      img.addEventListener('error', function () {
+        var fb = img.getAttribute('data-fallback');
+        if (fb && img.dataset.fbApplied !== '1') { img.dataset.fbApplied = '1'; img.src = fb; }
+        box.classList.remove('is-loading');
+      }, { once: true });
     });
   }
 
@@ -437,7 +525,11 @@
     var hero = $('#itemHero');
     var img = $('#itemHeroImg');
     if (hero) hero.classList.remove('is-revealed');
-    if (img) { img.src = Omni.itemImage(item); img.alt = item.name; }
+    if (img) {
+      img.onerror = function () { img.onerror = null; img.src = Omni.fallbackSVG(); };
+      img.src = Omni.itemImage(item);
+      img.alt = item.name;
+    }
     renderItemSheet();
     openSheet('itemSheet', { instant: true });
     if (reduced) hero.classList.add('is-revealed');
@@ -513,7 +605,7 @@
     var clone = document.createElement('div');
     clone.className = 'media-clone';
     clone.style.cssText = 'left:' + to.left + 'px;top:' + to.top + 'px;width:' + to.width + 'px;height:' + to.height + 'px;';
-    clone.innerHTML = '<img src="' + Omni.itemImage(item) + '" alt="">';
+    clone.innerHTML = '<img src="' + esc(Omni.itemImage(item)) + '" alt="">';
     document.body.appendChild(clone);
     var sx = from.width / to.width;
     var sy = from.height / to.height;
@@ -617,12 +709,19 @@
 
   /* ---------- category nav + scroll spy ---------- */
   function renderCatNav() {
-    var cats = [{ id: 'all', name: 'All' }].concat(Omni.categories());
+    var baseCats = Omni.categories();
     var items = Omni.items();
+    var known = {};
+    baseCats.forEach(function (c) { known[String(c.id)] = true; });
+    var cats = [{ id: 'all', name: 'All' }].concat(baseCats.map(function (c) { return { id: String(c.id), name: c.name }; }));
+    var hasMore = items.some(function (i) { return !known[String(i.category)]; });
+    if (hasMore) cats.push({ id: '__more', name: 'More' });
     $('#catNav').innerHTML = '<i class="cat-ind" id="catInd" aria-hidden="true"></i>' + cats.map(function (c, i) {
-      var count = c.id === 'all' ? items.length : items.filter(function (x) { return x.category === c.id; }).length;
+      var count = c.id === 'all' ? items.length
+        : c.id === '__more' ? items.filter(function (x) { return !known[String(x.category)]; }).length
+        : items.filter(function (x) { return String(x.category) === String(c.id); }).length;
       if (!count) return '';
-      return '<button class="cat-chip' + (i === 0 ? ' is-active' : '') + '" data-cat="' + c.id + '">' + c.name + '<span class="count">' + count + '</span></button>';
+      return '<button class="cat-chip' + (i === 0 ? ' is-active' : '') + '" data-cat="' + esc(c.id) + '">' + esc(c.name) + '<span class="count">' + count + '</span></button>';
     }).join('');
     moveCatInd(true);
     if ($('#catNav').dataset.bound === '1') return;
@@ -633,9 +732,10 @@
       setActiveChip(chip.getAttribute('data-cat'));
       var cat = chip.getAttribute('data-cat');
       if (cat === 'all') {
-        window.scrollTo({ top: $('.hero').offsetTop - headerHeight() - 8, behavior: 'smooth' });
+        var heroEl = $('.hero');
+        window.scrollTo({ top: (heroEl ? heroEl.offsetTop : 0) - headerHeight() - 8, behavior: 'smooth' });
       } else {
-        var sec = $('#sec-' + cat);
+        var sec = $$('.menu-section').filter(function (s) { return s.getAttribute('data-cat') === cat; })[0];
         if (sec) window.scrollTo({ top: sec.getBoundingClientRect().top + window.scrollY - headerHeight() - 62, behavior: 'smooth' });
       }
     });
@@ -724,35 +824,61 @@
   }
 
   /* ---------- sheets ---------- */
+  var sheetReturnFocus = null;
+  var FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+  function getFocusable(root) {
+    return $$(FOCUSABLE, root).filter(function (el) {
+      return el.offsetParent !== null || el === document.activeElement;
+    });
+  }
+  function restoreSheetFocus() {
+    var el = sheetReturnFocus;
+    sheetReturnFocus = null;
+    if (el && el.focus && document.contains(el)) {
+      try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (err) {} }
+    }
+  }
   function openSheet(id, opts) {
     var s = document.getElementById(id);
     if (!s) return;
+    if (!$('.sheet.is-open')) sheetReturnFocus = document.activeElement;
     if (opts && opts.instant) {
       s.classList.add('sheet--instant');
       setTimeout(function () { s.classList.remove('sheet--instant'); }, 460);
     }
     s.classList.add('is-open');
+    s.setAttribute('aria-hidden', 'false');
     document.body.style.overflow = 'hidden';
     document.body.classList.add('is-sheet-open');
     if (id === 'cartSheet') renderCart();
     if (id === 'billSheet') { billState.fetchedAt = 0; renderBill(); startBillTicker(); }
     if (id === 'aboutSheet') renderAbout();
-    var focusable = s.querySelector('button, input');
-    if (focusable) setTimeout(function () { focusable.focus({ preventScroll: true }); }, 320);
+    var focusable = getFocusable(s)[0];
+    if (focusable) setTimeout(function () {
+      if (s.classList.contains('is-open')) {
+        try { focusable.focus({ preventScroll: true }); } catch (e) {}
+      }
+    }, 320);
   }
   function closeSheet(id) {
     var s = document.getElementById(id);
     if (!s) return;
     s.classList.remove('is-open');
+    s.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
     if (id === 'billSheet') stopBillTicker();
-    if (!$('.sheet.is-open')) document.body.classList.remove('is-sheet-open');
+    if (!$('.sheet.is-open')) {
+      document.body.classList.remove('is-sheet-open');
+      restoreSheetFocus();
+    }
   }
   function closeAllSheets() {
-    $$('.sheet.is-open').forEach(function (s) { s.classList.remove('is-open'); });
+    var wasOpen = $$('.sheet.is-open').length > 0;
+    $$('.sheet.is-open').forEach(function (s) { s.classList.remove('is-open'); s.setAttribute('aria-hidden', 'true'); });
     stopBillTicker();
     document.body.style.overflow = '';
     document.body.classList.remove('is-sheet-open');
+    if (wasOpen) restoreSheetFocus();
   }
 
   /* ---------- cart ---------- */
@@ -771,7 +897,7 @@
 
     var html = ls.map(function (l) {
       return '<div class="cart-line">' +
-        '<div class="cart-line__img"><img src="' + l.img + '" alt="" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+        '<div class="cart-line__img"><img src="' + esc(l.img) + '" alt=""' + fallbackAttr() + '></div>' +
         '<div class="cart-line__main">' +
           '<div class="cart-line__top">' +
             '<div class="cart-line__name">' + esc(l.name) + '</div>' +
@@ -780,11 +906,11 @@
           '<div class="cart-line__meta">' + Omni.money(l.price) + ' each' + (l.water ? ' · chilled' : '') + '</div>' +
           '<div class="cart-line__row">' +
             '<div class="stepper stepper--light">' +
-              '<button data-sheet-step="-1" data-id="' + l.id + '" aria-label="Decrease">' + icon('minus') + '</button>' +
+              '<button data-sheet-step="-1" data-id="' + esc(l.id) + '" aria-label="Decrease">' + icon('minus') + '</button>' +
               '<span class="stepper__qty">' + l.qty + '</span>' +
-              '<button data-sheet-step="1" data-id="' + l.id + '" aria-label="Increase">' + icon('plus') + '</button>' +
+              '<button data-sheet-step="1" data-id="' + esc(l.id) + '" aria-label="Increase">' + icon('plus') + '</button>' +
             '</div>' +
-            '<button class="line-remove" data-remove="' + l.id + '">Remove</button>' +
+            '<button class="line-remove" data-remove="' + esc(l.id) + '">Remove</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -795,13 +921,13 @@
     if (!hasWater() && water) {
       if (cart.waterDismissed && !waterNudge) {
         html += '<button class="upsell upsell--mini" id="upsellMini" type="button">' +
-          '<span class="upsell__img"><img src="' + Omni.itemImage(water) + '" alt=""></span>' +
+          '<span class="upsell__img"><img src="' + esc(Omni.itemImage(water)) + '" alt=""' + fallbackAttr() + '></span>' +
           '<span class="upsell__main"><span class="upsell__title">' + icon('water') + 'Add a water bottle?</span>' +
           '<span class="upsell__desc">Chilled 1L bottle · ' + Omni.money(water.price) + '</span></span>' +
           '<span class="upsell__add">' + icon('plus') + 'Add</span></button>';
       } else {
         html += '<div class="upsell' + (waterNudge ? ' is-urgent' : '') + '" id="upsellCard">' +
-          '<div class="upsell__img"><img src="' + Omni.itemImage(water) + '" alt="Water bottle" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+          '<div class="upsell__img"><img src="' + esc(Omni.itemImage(water)) + '" alt="Water bottle"' + fallbackAttr() + '></div>' +
           '<div class="upsell__main">' +
             '<div class="upsell__title">' + icon('water') + 'Add a chilled water bottle?</div>' +
             '<div class="upsell__desc">Most tables add one. 1 litre · ' + Omni.money(water.price) + '</div>' +
@@ -813,7 +939,7 @@
       }
     } else if (water) {
       html += '<div class="upsell is-done" style="background:var(--success-soft);border-color:#CBE4D6">' +
-        '<div class="upsell__img"><img src="' + Omni.itemImage(water) + '" alt=""></div>' +
+        '<div class="upsell__img"><img src="' + esc(Omni.itemImage(water)) + '" alt=""' + fallbackAttr() + '></div>' +
         '<div class="upsell__main"><div class="upsell__title" style="color:#1D5A3B">' + icon('check') + 'Water added to your order</div>' +
         '<div class="upsell__desc" style="color:#3C7355">Your table stays hydrated for the whole meal.</div></div></div>';
     }
@@ -827,7 +953,7 @@
       '</div>' +
       '<button class="btn btn--block btn--3d" id="placeOrder">' +
         (waterNudge && !hasWater() ? 'Place order without water' : 'Place order · ' + Omni.money(total)) + '</button>' +
-      '<div class="foot-note">' + icon('check') + 'Sent straight to the kitchen · Table ' + table + '</div>';
+      '<div class="foot-note">' + icon('check') + 'Sent straight to the kitchen · Table ' + esc(table) + '</div>';
 
     $('#placeOrder').addEventListener('click', attemptPlaceOrder);
     var upAdd = $('#upsellAdd');
@@ -867,8 +993,13 @@
   var sending = false;
   function placeOrder() {
     if (sending) return;
-    sending = true;
     var ls = lines();
+    if (!ls.length) { toast('Your order is empty — add a dish first.', 'info'); return; }
+    if (ls.some(function (l) { return !l.available; })) {
+      toast('One of your dishes just sold out — remove it to continue.', 'info');
+      syncAll(); return;
+    }
+    sending = true;
     var fingerprint = cartFingerprint(ls);
     // Reuse one idempotency key for retries of the exact same cart. If the
     // guest edits the cart, a new key is generated so the new items are not
@@ -904,23 +1035,36 @@
       closeAllSheets();
       syncAll();
       showSuccess(order);
-    }).catch(function () {
+    }).catch(function (err) {
       sending = false;
       renderCart();
-      var foot = $('#cartFoot');
-      if (foot && !$('#retryPending')) {
-        var bar = document.createElement('div');
-        bar.className = 'pending-bar';
-        bar.id = 'retryPending';
-        bar.innerHTML = '<span><b>Could not reach the kitchen.</b> Your order is saved on this device — retry when the connection is back.</span>' +
-          '<button class="btn btn--sm" id="retryOrder" type="button">Retry</button>';
-        foot.insertBefore(bar, foot.firstChild);
-        $('#retryOrder').addEventListener('click', function () {
-          var b = $('#retryPending'); if (b) b.remove();
-          sending = false; placeOrder();
-        });
+      var queued = !!(err && err.queued);
+      if (queued) {
+        var foot = $('#cartFoot');
+        if (foot && !$('#retryPending')) {
+          var bar = document.createElement('div');
+          bar.className = 'pending-bar';
+          bar.id = 'retryPending';
+          bar.innerHTML = '<span><b>Could not reach the kitchen.</b> Your order is saved on this device — retry when the connection is back.</span>' +
+            '<button class="btn btn--sm" id="retryOrder" type="button">Retry</button>';
+          foot.insertBefore(bar, foot.firstChild);
+          $('#retryOrder').addEventListener('click', function () {
+            var b = $('#retryPending'); if (b) b.remove();
+            sending = false; placeOrder();
+          });
+        }
+        toast('Order not sent — saved on this device. Tap retry.', 'info');
+      } else {
+        // Validation/auth errors will never succeed on retry; ask the guest to fix the cart.
+        var status = err && err.status;
+        var msg = status === 400 || status === 404
+          ? 'Some items could not be ordered — please review your cart.'
+          : status === 409
+            ? 'That order was already sent — please refresh your bill.'
+            : 'Could not place the order. Please try again.';
+        toast(msg, 'info');
+        if (status === 409) { cart.orderKey = null; cart.orderFingerprint = null; saveCart(); }
       }
-      toast('Order not sent — saved on this device. Tap retry.', 'info');
     });
   }
 
@@ -938,16 +1082,18 @@
   }
 
   /* ---------- live bill (server-backed: Omni.getTableBill → GET /api/orders?table=) ---------- */
-  var billState = { orders: [], loading: true, fetchedAt: 0 };
+  var billState = { orders: [], loading: true, fetchedAt: 0, error: false };
 
   function loadBill() {
     return Omni.getTableBill(table, 50, visitStart).then(function (orders) {
       billState.orders = orders || [];
       billState.loading = false;
+      billState.error = false;
       billState.fetchedAt = Date.now();
       return billState.orders;
     }).catch(function () {
       billState.loading = false;
+      billState.error = true;
       return billState.orders;
     });
   }
@@ -977,26 +1123,49 @@
       body.innerHTML = '<div class="bill-loading"><span class="spin"></span>Loading your live bill…</div>';
       foot.style.display = 'none';
     }
-    return loadBill().then(function () { paintBill(r, body, foot); });
+    return loadBill().then(function () {
+      // Never present an unreachable kitchen as "no orders yet".
+      if (billState.error && !billState.fetchedAt) { paintBillError(body, foot); return; }
+      paintBill(r, body, foot);
+      if (billState.error) {
+        var warn = $('#billOffline');
+        if (!warn) {
+          warn = document.createElement('div');
+          warn.id = 'billOffline';
+          warn.className = 'pending-bar';
+          warn.innerHTML = '<span><b>Connection lost.</b> Showing the last loaded bill — retrying automatically.</span>';
+          body.insertBefore(warn, body.firstChild);
+        }
+      }
+    });
+  }
+
+  function paintBillError(body, foot) {
+    $('#billSub').innerHTML = '<span class="live-pip" style="background:#C0392B"></span>Table ' + esc(table) + ' · offline';
+    body.innerHTML = '<div class="empty"><div class="empty__icon">' + icon('bill') + '</div>' +
+      '<h3>Could not load your bill</h3><p>Check your connection and try again.</p>' +
+      '<button class="btn btn--sm" id="billRetry" type="button" style="margin-top:12px">Retry</button></div>';
+    foot.style.display = 'none';
+    $('#billRetry').addEventListener('click', function () { billState.fetchedAt = 0; renderBill(); });
   }
 
   function paintBill(r, body, foot) {
     var t = billTotals();
     var mine = sessionRefs().map(function (x) { return x.id; });
     var req = Omni.openRequests(table).filter(function (o) { return o.type === 'bill'; })[0];
-    $('#billSub').innerHTML = '<span class="live-pip"></span>Live · Table ' + table + ' · updated ' +
+    $('#billSub').innerHTML = '<span class="live-pip"></span>Live · Table ' + esc(table) + ' · updated ' +
       new Date(billState.fetchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
     var html = '';
     if (req) {
       html += '<div class="bill-requested"><span>' + icon('bell') + '</span><div>' +
-        '<h4>Bill requested</h4><p>Your waiter has been notified and is bringing the bill to Table ' + table + '. You can keep ordering in the meantime.</p>' +
+        '<h4>Bill requested</h4><p>Your waiter has been notified and is bringing the bill to Table ' + esc(table) + '. You can keep ordering in the meantime.</p>' +
         '</div></div>';
     }
 
     if (!t.orders.length) {
       html += '<div class="empty"><div class="empty__icon">' + icon('bill') + '</div>' +
-        '<h3>No orders on this bill yet</h3><p>This bill fills up live — every order placed at Table ' + table + ' during your visit appears here within seconds.</p></div>';
+        '<h3>No orders on this bill yet</h3><p>This bill fills up live — every order placed at Table ' + esc(table) + ' during your visit appears here within seconds.</p></div>';
       body.innerHTML = html;
       foot.style.display = 'none';
       return;
@@ -1011,19 +1180,19 @@
       (o.items || []).forEach(function (l, i) {
         html += '<tr>' +
           '<td>' + esc(l.name) + (i === 0
-            ? '<div class="bill-table__meta">' + o.code + ' · ' + fmtTime(o.createdAt) + (isMine ? ' · <b class="bill-you">your order</b>' : '') + '</div>'
+            ? '<div class="bill-table__meta">' + esc(o.code) + ' · ' + fmtTime(o.createdAt) + (isMine ? ' · <b class="bill-you">your order</b>' : '') + '</div>'
             : '') + '</td>' +
-          '<td>' + l.qty + '</td><td>' + Omni.money(l.price * l.qty) + '</td></tr>';
+          '<td>' + esc(l.qty) + '</td><td>' + Omni.money(l.price * l.qty) + '</td></tr>';
       });
-      html += '<tr class="is-subtotal"><td colspan="2">' + o.code + ' subtotal · ' + statusLabel(o.status) + '</td><td>' + Omni.money(o.subtotal) + '</td></tr>';
+      html += '<tr class="is-subtotal"><td colspan="2">' + esc(o.code) + ' subtotal · ' + esc(statusLabel(o.status)) + '</td><td>' + Omni.money(o.subtotal) + '</td></tr>';
     });
     html += '</tbody></table></div>';
 
     html += '<div class="bill-total">' +
       '<div><div class="bill-total__label">Total payable</div>' +
       '<div class="bill-total__value">' + Omni.money(t.total) + '</div>' +
-      '<div class="bill-total__meta">Table ' + table + ' · ' + t.items + (t.items === 1 ? ' item' : ' items') + '</div></div>' +
-      '<div style="text-align:right"><div class="bill-total__label">Pay to</div><div style="font-size:13px;font-weight:700;margin-top:3px">' + r.upi + '</div>' +
+      '<div class="bill-total__meta">Table ' + esc(table) + ' · ' + t.items + (t.items === 1 ? ' item' : ' items') + '</div></div>' +
+      '<div style="text-align:right"><div class="bill-total__label">Pay to</div><div style="font-size:13px;font-weight:700;margin-top:3px">' + esc(r.upi) + '</div>' +
       '<div class="bill-total__meta">UPI · card at counter</div></div></div>';
 
     html += '<div class="note">' + icon('info') + '<span>This is a live running bill — it updates the moment the kitchen receives an order. Ask for a printed copy when you request the bill.</span></div>';
@@ -1038,23 +1207,35 @@
   }
 
   function requestBill() {
-    var t = billTotals();
+    var btn = $('#requestBill');
+    if (btn) {
+      if (btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = 'Requesting bill…';
+    }
     var req;
     try { req = Omni.requestBill(table); } catch (e) { req = Promise.reject(e); }
-    Promise.resolve(req).catch(function () {
+    Promise.resolve(req).then(function () {
+      var t = billTotals();
+      Omni.pushNotification({
+        title: 'Bill requested · Table ' + table,
+        msg: t.orders.length + ' orders · ' + Omni.money(t.total) + ' payable',
+        topic: 'waiters'
+      });
+      closeSheet('billSheet');
+      toast('Bill requested — waiter notified for Table ' + table, 'bell');
+      setTimeout(function () {
+        billState.fetchedAt = 0;
+        openSheet('billSheet');
+      }, 300);
+    }).catch(function () {
+      var cur = $('#requestBill');
+      if (cur) {
+        cur.disabled = false;
+        cur.innerHTML = icon('bill') + ' Request bill · ' + Omni.money(billTotals().total);
+      }
       toast('Could not reach the waiter — please try again.', 'info');
     });
-    Omni.pushNotification({
-      title: 'Bill requested · Table ' + table,
-      msg: t.orders.length + ' orders · ' + Omni.money(t.total) + ' payable',
-      topic: 'waiters'
-    });
-    closeSheet('billSheet');
-    toast('Bill requested — waiter notified for Table ' + table, 'bell');
-    setTimeout(function () {
-      billState.fetchedAt = 0;
-      openSheet('billSheet');
-    }, 300);
   }
 
   function statusLabel(s) {
@@ -1064,31 +1245,32 @@
   /* ---------- about / find us ---------- */
   function renderAbout() {
     var r = Omni.restaurant();
+    var links = r.links || {};
     $('#aboutTitle').textContent = r.name;
     $('#aboutBody').innerHTML =
       '<div class="about">' +
         '<div class="about__dp">' + logoSVG(72, 'about__logo') + '</div>' +
         '<div class="about__chips">' +
-          '<span class="about__chip">' + icon('star') + r.rating + ' · ' + r.reviews + ' ratings</span>' +
-          '<span class="about__chip">' + icon('clock') + r.hours + '</span>' +
+          '<span class="about__chip">' + icon('star') + esc(r.rating) + ' · ' + esc(r.reviews) + ' ratings</span>' +
+          '<span class="about__chip">' + icon('clock') + esc(r.hours) + '</span>' +
         '</div>' +
         '<p class="about__addr">' + icon('pin') + '<span>' + esc(r.address) + '</span></p>' +
         '<div class="about__links">' +
-          '<a class="link-row link-row--maps" href="' + r.links.maps + '" target="_blank" rel="noopener">' +
+          '<a class="link-row link-row--maps" href="' + esc(safeHref(links.maps)) + '" target="_blank" rel="noopener">' +
             '<span class="link-row__icon">' + icon('pin') + '</span>' +
             '<span class="link-row__text"><b>Google Maps</b><small>Directions, photos and reviews</small></span>' +
             '<span class="link-row__chev">' + icon('chev') + '</span></a>' +
-          '<a class="link-row link-row--ig" href="' + r.links.instagram + '" target="_blank" rel="noopener">' +
+          '<a class="link-row link-row--ig" href="' + esc(safeHref(links.instagram)) + '" target="_blank" rel="noopener">' +
             '<span class="link-row__icon">' + icon('instagram') + '</span>' +
             '<span class="link-row__text"><b>Instagram</b><small>@midlandrestaurant · daily specials</small></span>' +
             '<span class="link-row__chev">' + icon('chev') + '</span></a>' +
-          '<a class="link-row link-row--web" href="' + r.links.website + '" target="_blank" rel="noopener">' +
+          '<a class="link-row link-row--web" href="' + esc(safeHref(links.website)) + '" target="_blank" rel="noopener">' +
             '<span class="link-row__icon">' + icon('globe') + '</span>' +
             '<span class="link-row__text"><b>midlandrestaurant.in</b><small>Branches, bakery and EV charging</small></span>' +
             '<span class="link-row__chev">' + icon('chev') + '</span></a>' +
         '</div>' +
         '<div class="note" style="margin-top:14px">' + icon('info') +
-          '<span>You are ordering at <b>Table ' + table + '</b>. Scan the QR on the table any time to reopen this menu.</span></div>' +
+          '<span>You are ordering at <b>Table ' + esc(table) + '</b>. Scan the QR on the table any time to reopen this menu.</span></div>' +
       '</div>';
   }
 
@@ -1134,7 +1316,30 @@
     $$('.sheet').forEach(function (s) {
       s.querySelector('.sheet__scrim').addEventListener('click', function () { closeSheet(s.id); });
     });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAllSheets(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { closeAllSheets(); return; }
+      if (e.key !== 'Tab') return;
+      var open = $$('.sheet.is-open').pop();
+      if (!open) return;
+      var f = getFocusable(open);
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !open.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !open.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    });
+    // Fallback for any product image that fails to load (listeners are never inline).
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || !img.tagName || img.tagName !== 'IMG') return;
+      var fb = img.getAttribute('data-fallback');
+      if (fb && img.dataset.fbApplied !== '1') {
+        img.dataset.fbApplied = '1';
+        img.src = fb;
+      }
+    }, true);
 
     $('#cartBody').addEventListener('click', function (e) {
       var step = e.target.closest('[data-sheet-step]');
@@ -1187,10 +1392,20 @@
     bindSuccess();
     syncStickyTop();
     setTimeout(syncStickyTop, 300);
+    Omni.on('pendingDropped', function (d) {
+      if (!d) return;
+      var what = d.type === 'bill' ? 'bill request' : d.type === 'water' ? 'water request' : 'order';
+      var reason = d.reason === 'rejected' ? 'the kitchen could not accept it' : 'it could not be delivered';
+      toast('An earlier unsent ' + what + ' was not sent — ' + reason + '. Please try again.', 'info');
+    });
     if (Omni.mode() === 'api') {
       Omni.flushPending();
       Omni.refresh(false).then(function (ok) {
-        refreshFailures = ok ? 0 : refreshFailures + 1;
+        refreshFailures = ok ? 0 : 1;
+        if (!ok) {
+          toast('Could not load the menu — check your connection.', 'info');
+          renderMenu();
+        }
         scheduleRefresh();
       });
     }

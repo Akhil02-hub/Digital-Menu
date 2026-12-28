@@ -1,301 +1,271 @@
-# Mid-Land Restaurant — Digital Menu
+# Omni.sitee — Digital Menu
 
-**Mid-Land Restaurant, Kodad** (Y-Junction Bypass, Hyderabad–Vijayawada highway) ·
-QR menu, table ordering, staff panel and owner dashboard. The brand, the logo, the
-18-item menu, the 16 tables and the bill all come from Mid-Land's own data.
-HTML · CSS · JavaScript on Vercel, Neon PostgreSQL for data, ntfy for kitchen and waiter
-notifications.
+QR menu, table ordering, live table bill, staff panel and owner dashboard for restaurants.
+The repository ships a working offline demo build (`index.html`, `staff.html`, `admin.html`)
+plus the production stack: Vercel functions in `api/`, a Neon PostgreSQL schema in `db/`,
+ntfy notifications and a runnable reference API in `server/index.js`.
 
-This repository contains a **fully working front-end build** you can open right now
-(`index.html`, `staff.html`, `admin.html`) plus the **server layer** (`api/`, `db/`) that
-turns it into the production product.
+Default brand data: Mid-Land Restaurant, Kodad (18-item menu, 16 tables). All branding,
+menu items, tables and settings live in the data layer and can be changed from the staff
+panel or database.
 
 ---
 
-## 1. Open it now
+## 1. Try the demo
 
-| File | What it is | Sign in |
+Open the root build files directly in a browser:
+
+| File | What it is | Demo sign-in |
 |---|---|---|
-| `index.html` | Customer QR menu (auto-detects the table) | none — no login, ever |
-| `staff.html` | Staff panel: orders, menu, QR codes | `staff123` |
-| `admin.html` | Owner dashboard: revenue, orders, menu health | `admin123` |
+| `index.html` | Customer QR menu; add `?table=07` to act like a table QR | none — no login, ever |
+| `staff.html` | Staff panel: orders, menu, tables/QR, requests | `staff123` (demo build only) |
+| `admin.html` | Owner dashboard: revenue, orders, menu health | `admin123` (demo build only) |
 
-Try a table-specific QR by loading `index.html?table=07` (that is exactly what the printed
-QR codes do — Mid-Land has tables 01–16).
-
-The three pages share one dataset in the browser (`localStorage`), so an order placed on
-the customer menu shows up in the staff panel and in the owner's revenue as soon as you
-refresh or switch tabs. **Settings → Reset demo data** restores the starting state.
+The demo pages share one `localStorage` dataset (`omni.menu.v2`), so orders placed on the
+customer page appear in the staff panel and the owner's dashboard. The demo passwords are
+verified in the browser and are **not** used by the production build. **Staff → Reset demo
+data** restores the starting dataset in demo mode only.
 
 ---
 
-## 2. The two buttons you asked for
+## 2. Features
 
-### 💧 Water bottle button (separate, always visible)
-* Sits in the header next to **Bill**, in its own pill (`#waterBtn`) — not buried in the cart.
-* One tap adds a chilled 1 L bottle (₹20) to the current order and shows a toast; tapping
-  again increments it. The pill switches to a green "added" state.
-* The item is a normal menu item too (`is_water: true` in the database), so it appears in the
-  Beverages section, on the bill, in revenue and in the kitchen ticket.
+### Customer menu (`index.html`)
+- QR table detection (`?table=07`) with validation; unknown tables show an explicit message.
+- Menu loads from `/api/menu` in production and from `localStorage` in the demo build.
+  The customer page never silently falls back to demo data when the API fails.
+- Search, category chips, scroll-spy, veg/non-veg marks, sold-out state, image fallbacks.
+- Water bottle shortcut and inline water suggestion before checkout (dismissible).
+- Cart with single GST-inclusive total; prices are always re-priced on the server.
+- Order placement with `Idempotency-Key`, retry with backoff, and a durable local queue so
+  a flaky network neither loses nor duplicates an order. Failed submissions show a retry UI.
+- Live table bill: `GET /api/orders?table=…&since=…` scoped to the guest's current visit
+  (starts on first visit in the session, resets after 6 hours of inactivity), refreshed
+  while the sheet is open, with an offline/retry state instead of pretending the bill is empty.
+- **Request bill** creates a `bill` request and notifies the waiters' ntfy topic.
+- Accessible sheets: focus trap, `Escape` to close, focus returned to the trigger,
+  `aria-hidden` and `inert`-style handling, reduced-motion support.
 
-### 🧾 Bill button (separate, always visible) — **live, not hardcoded**
-* Opens the **open bill for that table**, fetched from the data layer
-  (`Omni.getTableBill(table)` → `GET /api/orders?table=` in production, the shared local
-  dataset in the demo build). Nothing on that sheet is hardcoded.
-* Every line is the kitchen's own record: item name, quantity, amount, order number, time and
-  status, grouped per order with a per-order subtotal, then **total payable** and the UPI id
-  (`midland.kodad@upi`) for card-at-counter / UPI payment.
-* It refreshes itself every 4 s while the sheet is open, and the header of the sheet carries a
-  pulsing **live** pip with the last-updated time. Place another order and the bill grows
-  without a reload; cancel an item in the staff panel and the line disappears.
-* **Request bill** sends a `bill` ticket to the waiter topic on ntfy and flips the sheet into a
-  "your waiter has been notified" state. Staff see it with a **Settle bill** action.
-* Scope: the bill covers the guest's current visit (orders for that table from the last 6 h at
-  most), so a returning guest never inherits somebody else's dinner.
+### Staff panel (`staff.html`)
+- Production sign-in via `POST /api/auth` (bcrypt hash in `staff_users`, HttpOnly signed
+  cookie); role-scoped session cookies keep staff and owner logins independent.
+- Live board polling every 10 s in API mode, with a throttled warning toast when a refresh
+  fails for non-auth reasons. An expired session returns to the login screen.
+- Order lifecycle: `new → preparing → ready → delivered`, with `cancelled` from any active
+  state. Delivered/cancelled are terminal. The UI advances one step at a time, matching the
+  server's transition rules.
+- Filters for active / all / cancelled; cancelled orders are clearly badged and read-only.
+- Order cards show table, items, quantities, notes, time, totals and status actions.
+- Menu CRUD with validated payloads, image URL checks, category assignment, availability
+  toggles, water flag, and safe image previews.
+- Tables + QR page: lists tables, lets staff add tables, creates per-table QR tokens, and
+  renders printable QR SVGs using the configured `menuBaseUrl` (falling back to the deployed
+  origin). Public QR links resolve the table by token without exposing the token itself in
+  the resolved response.
+- Demo-only reset card is hidden in API mode.
 
-### The water suggestion before checkout
-The suggestion is deliberately placed **between "I want this" and "order placed"**, never as a
-popup on page load:
+### Owner dashboard (`admin.html`)
+- Owner-role sign-in via the same auth API (a staff cookie cannot open `/api/stats`).
+- Today's and this month's revenue/orders (cancelled orders excluded), computed in the
+  restaurant's business timezone (`RESTAURANT_TIMEZONE`, default `Asia/Kolkata`).
+- 14-day revenue chart, 6-month trend, daily order table; menu totals/availability.
+- Order monitoring with step-by-step status transitions and UTC-safe day labels.
 
-1. Guest adds food → the cart shows an inline water card (*"Add a chilled water bottle? ·
-   ₹20"*) with **Add ₹20** and **No thanks**.
-2. If they ignore it and press **Place order**, the card is highlighted, scrolled into view,
-   nudged with a 3D wobble, a toast spells out the offer, and the primary button relabels
-   itself **"Place order without water"** — the second press goes through. Nobody is trapped.
-3. **No thanks** collapses the card to a single quiet line, and "Place order" proceeds
-   immediately from then on — and once a guest has ordered (or declined) water, the nudge
-   never fires again for that table session.
-4. If water is already in the cart, the card is replaced with a small "Water added" state.
+### API (`api/`, Vercel functions)
 
----
-
-### Pricing rule
-
-Menu prices are **what the guest pays** — 5 % GST already sits inside them, so cards show a
-single price (`₹280`), the cart shows one **total payable** line, and no GST line or
-"incl. tax" caption appears anywhere in the customer UI. The owner's reports still recover the
-tax component server-side (`taxPart()` in `store.js`, the same formula in `api/orders.js`), so
-the books stay correct without a second charge on the guest's bill.
-
----
-
-## 2b. Brand, logo and the top-right control
-
-* **Logo, left corner** — an inline SVG "ML" monogram (forest gradient, ivory serif letters,
-  orange rule) so it stays sharp at 42 px in the header, 34 px in the top-right control and
-  72 px in the "find us" sheet, with **zero network requests**. Tapping it opens the
-  restaurant sheet.
-* **Top-right control (desktop/tablet)** — one composite unit that carries more than a cart:
-  the **DP** (the same logo as an avatar that opens the restaurant sheet), a **Google Maps**
-  link, an **Instagram** link, a divider, then the order button with its item count and live
-  amount. Links are real `href`s (`target="_blank" rel="noopener"`), the whole cluster is one
-  visual pill so it reads as a single control, and each target is ≥34 px.
-* **Phones** — the cluster is hidden and **the only order control is a floating order button
-  in the bottom-right corner** (`#orderFab`, 58 px tall, thumb-reachable, respects the
-  safe-area inset). No full-width cart bar anywhere.
-* **Restaurant sheet** (logo button, top-left) — rating, hours, full address, and rows for
-  Google Maps, Instagram and `midlandrestaurant.in`.
-
----
-
-## 2c. The motion system — depth, not spinning
-
-Built to the motion brief: **80 % usability, 20 % visual magic**. Nothing here delays an
-order; everything is gated by `prefers-reduced-motion`; no element exceeds the brief's
-budgets (tilt 3–5°, parallax 3–5 px). Timings live as CSS variables (`--t-press` 120 ms,
-`--t-tilt` 200 ms, `--t-cat` 250 ms, `--t-cart` 300 ms, `--t-reveal` 350 ms, `--t-img`
-400 ms, `--t-success` 500 ms).
-
-### Priority 1
-
-| # | Motion | Implementation | Measured |
-|---|---|---|---|
-| 1 | **3D food card tilt** | pointer position → `--rx/--ry`, `perspective(1000px)`, 200 ms ease, shadow deepens, springs back flat on leave | **4.1° / 4.2° at the card edge**, returns to 0° |
-| 2 | **Food image parallax** | the photo moves on its own plane (`translate3d`, `--px/--py`) while the card tilts — never constant motion | **±4.7 px** independent movement |
-| 3 | **3D add-to-cart** | button compresses (120 ms, 4 px key-edge → 1 px), the **dish thumbnail itself** arcs into the order control (+1 badge riding it), the control springs, the stepper fades in | thumbnail mid-arc confirmed, badge → `1`, amount counted up |
-| 4 | **Order control + cart sheet** | the phone FAB springs on fill (300 ms); the sheet expands with `cubic-bezier(.16,1,.3,1)` and a dimming scrim | FAB `is-bump`, sheet 300 ms |
-
-### Priority 2
-
-| # | Motion | Implementation |
+| Route | Methods | Access |
 |---|---|---|
-| 5 | **3D food detail reveal** | the card photo is FLIP-cloned and **expands out of the card into the sheet hero** (400 ms); the sheet opens instantly underneath, then title/price/description/CTA layer in at 400 ms |
-| 6 | **Scroll reveal** | IntersectionObserver, 16 px rise + fade, 350 ms, 45 ms stagger inside a grid, one-way |
-| 7 | **Order success** | ring draws (500 ms) → tick draws after it → receipt pops |
-| 8 | **3D category selector** | a forest pill **slides and stretches** between chips (250 ms spring); the active chip rises 1 px; the pill scrolls with the strip |
-| 9 | **Hero depth** | banner photo drifts up to 26 px while the copy drifts against it — clamped, rAF-throttled, stops once the hero leaves |
-| 10 | **Shimmer loading** | skeleton sheen on every photo until it decodes, then it is removed (not animated forever) |
+| `/api/menu` | `GET`, `POST`, `PATCH`, `DELETE` | public read; staff/owner write |
+| `/api/orders` | `GET`, `POST`, `PATCH` | public `POST` + public `GET?table=…` (bill); staff/owner list & status updates |
+| `/api/tables` | `GET`, `POST` | public `GET?token=…` (returns `{table:{table,seats}}`); staff/owner list/create |
+| `/api/stats` | `GET` | owner only |
+| `/api/auth` | `GET`, `POST`, `DELETE` | public session check/login; `DELETE[?role=staff\|owner]` clears that role's cookie (bare `DELETE` clears all) |
+| `/api/health` | `GET` | public diagnostic (no secrets; 503 when DB/slug unavailable) |
 
-### Details from the effects list
+Contract notes:
+- `GET /api/menu` returns `{categories, items, restaurant, settings}`, supports ETag /
+  `If-None-Match` → `304`, and sends cache headers. `settings` includes `taxRate: 5`,
+  `taxInclusive: true`, `menuBaseUrl`.
+- Prices are GST-inclusive: `subtotal` is the sum of server menu prices × quantities,
+  `tax = Math.round(subtotal * 5 / 105)`, `total = subtotal`.
+- `POST /api/orders` accepts `{table, type, items, note}` plus `Idempotency-Key`. Server
+  validates item ids, quantities (1–20), table existence and payload shape; the same key
+  with the same payload replays the original order, a different payload returns `409`.
+- Daily order codes (`#N`) are allocated in the business timezone; a unique index on
+  `(restaurant_id, business_date, daily_seq)` prevents duplicates. Inserts retry on collision.
+- Public order reads (`?table=…`) return only the table's current visit window, omit kitchen
+  notes, and support `since`, `limit`, `offset`; response is
+  `{orders, total, limit, offset, serverTime}`.
+- Per-table token bucket (`TABLE_RATE` / `TABLE_BURST`) defends `POST /api/orders` with
+  `429` + `Retry-After: 1`.
+- `PATCH /api/orders` enforces transitions and sets `delivered_at` on delivery.
+- `GET /api/stats` supports today, month, 14-day daily and 6-month monthly series; excludes
+  cancelled orders; computes dates in the restaurant timezone.
 
-Magnetic Add/order buttons (4 px pull toward the cursor, fine pointers only) · 120 ms 3D press
-on every primary button · soft warm halo on featured dishes (`is-featured`) instead of a louder
-card · perspective shadows that deepen with tilt · prices count up/down in 260 ms instead of
-swapping digits · cart lines recalculate in place · the flying thumbnail instead of a generic
-"+1" chip.
+Reference implementation: `server/index.js` mirrors the same contract using in-memory data
+with env-configured credentials (`STAFF_PASSWORD`/`OWNER_PASSWORD` or bcrypt hashes). It is
+for local development, contract tests and the read-only load test.
 
-**Mobile** uses tap feedback, never hover: the tilt and magnetic pull are switched off on touch
-(`hover:hover` + `pointer:fine`), while the jump, the flying thumbnail, the detail reveal and
-the sheet springs all stay — and the only order control is still the bottom-right button.
+---
 
-**Reduced motion** turns the whole layer off: no tilt, no parallax, no flying anything, no
-clone, no hero drift, hero and detail imagery visible immediately — and the cart, the bill and
-the numbers still update correctly (asserted in the suite).
+## 3. Environment
 
-## 3. Feature map
+Copy `.env.example` to `.env` and fill values. Never commit `.env`.
 
-**Customer menu** — QR table detection · mobile/tablet/desktop · categories with scroll-spy
-chips · item image, name, description, price · veg/non-veg mark · sold-out state · live menu
-updates · search · 3D add-to-cart (jump + flying dish thumbnail + tilting/parallax cards) ·
-food detail reveal sheet · scroll reveal · bottom-right order button on phones · cart sheet with
-GST and totals · water upsell · order confirmation with order number, table and total ·
-**live server-backed bill** · Maps/Instagram dp control.
+Required for production:
+- `DATABASE_URL` — Neon pooled connection string (server-side only).
+- `SESSION_SECRET` — at least 16 characters (use 32+ random bytes); signs session cookies.
+- `RESTAURANT_SLUG` — slug in `restaurants` (default `menudemo`).
+- `RESTAURANT_TIMEZONE` — IANA zone for business dates (default `Asia/Kolkata`).
+- `MENU_BASE_URL` — public menu origin used for QR helpers.
+- Login accounts: insert `staff_users` rows with bcrypt hashes (see below).
+- ntfy: `NTFY_URL`, `NTFY_TOPIC_KITCHEN`, `NTFY_TOPIC_WAITERS`, optional `NTFY_TOKEN`.
+- Optional: `COOKIE_SECURE=1` outside Vercel/production, `CORS_ORIGIN` allowlist for the
+  reference server.
 
-**Staff panel** — password login · live dashboard (new / preparing / ready / requests) ·
-order cards with table, items, time, status · one-tap status progression · table-wise
-orders · menu table with availability switches · add/edit item drawer with live image-URL
-validation and fallback · delete with confirm · QR grid per table (download SVG, copy link,
-create new) · ntfy notification feed · settings.
+Create password hashes with:
 
-**Owner dashboard** — hash-checked login · today's revenue/orders, monthly revenue, menu
-count · 14-day revenue chart, 6-month revenue line, daily order count · day-by-day table with
-average ticket · menu overview · availability health bars · order monitoring with delivery
-status · deployment summary.
+```bash
+node -e "console.log(require('bcryptjs').hashSync('your-password', 10))"
+```
 
-**Notifications** — every order, water request and bill request publishes to ntfy
-(`kitchen` / `waiters` topics) from the server, with the order number and table in the title.
+```sql
+insert into staff_users (restaurant_id, role, password_hash)
+select id, 'staff', '$2a$10$...' from restaurants where slug = 'menudemo';
+```
 
 ---
 
 ## 4. Structure
 
 ```
-index.html  staff.html  admin.html      ← self-contained builds (open these)
-build.py                                ← bundles src/ into the three pages
+index.html, staff.html, admin.html   demo build (inline images, localStorage)
+deploy/                             production build (external assets, /api transport)
 src/
-  styles.css                            ← design system (tokens + all components)
-  js/store.js                           ← data layer (demo: localStorage, prod: /api)
-  js/customer.js  staff.js  admin.js    ← page logic
-  js/qrcodes.js                         ← 99 pre-generated table QR matrices
-  pages/*.html                          ← page templates
-assets/img/  assets/js/images.js        ← food photography (bundled as data URIs)
-api/                                    ← Vercel functions (Neon + ntfy + bcrypt)
-  _db.js  _auth.js  _ntfy.js
-  menu.js  orders.js  auth.js  stats.js
-db/schema.sql                           ← tables, indexes, revenue views
-tools/build_images.py  tools/build_qr.py← regenerate photo bundles / QR matrices
+  styles.css                        design system + motion + responsive rules
+  js/store.js                       data layer: local demo store / API transport, queue, auth
+  js/customer.js                    customer UI logic
+  js/staff.js, js/admin.js          staff and owner UI logic
+  js/qrcodes.js                     pre-generated table QR matrices
+  pages/*.html                      page templates
+assets/                             food photography and bundled image maps
+api/
+  _db.js, _auth.js, _http.js, _ntfy.js   shared helpers (Neon client, HMAC sessions, validation, ntfy)
+  menu.js, orders.js, tables.js, stats.js, auth.js, health.js
+db/schema.sql                       idempotent schema, indexes, views and seed data
+server/index.js                     runnable reference API (same contract as /api)
+tools/
+  build.mjs, build_qr.py, loadtest.mjs, build_images.py
+vercel.json                         routes, headers, CSP, caching
 ```
 
-`build.py` exists only so each page can ship as one file with zero network requests (which
-is also what the in-app preview needs). Nothing in `src/` depends on the bundling — you can
-serve `styles.css` and the `js/` files directly on Vercel instead.
+### Build
 
+```bash
+node tools/build.mjs            # demo → root index.html/staff.html/admin.html
+node tools/build.mjs --prod     # production → deploy/ (window.OMNI_API = true)
 ```
-server/index.js                         ← runnable reference API (same contract as /api)
-tools/loadtest.mjs                      ← load + correctness suite
-test-artifacts/load-report.json         ← last measured results
-deploy/                                 ← production build (python3 build.py --prod)
-```
+
+`node tools/build.mjs` locates Python 3 and calls `build.py`; `python3 build.py` works
+directly too. Regenerate QR matrices with `python3 tools/build_qr.py` or pass a base URL
+(`MENU_BASE_URL`). `assets/` images are served externally in the production build.
+
+### Two transports
+
+| Build | Images | Data |
+|---|---|---|
+| root `index.html` / `staff.html` / `admin.html` | inline data URIs (offline) | `localStorage`, shared across the three pages |
+| `deploy/*` | `assets/img/*.jpg` with long-lived cache | `/api` (`window.OMNI_API = true`), no local seeding |
+
+In API mode, failures never downgrade to local/demo data. Pages keep the last successful
+data where appropriate, show explicit error/offline states, and surface auth failures.
+
+---
 
 ## 5. Run locally
 
 ```bash
-python3 -m http.server 8000      # static demo → http://localhost:8000
-python3 build.py                 # rebuild the demo pages after editing src/
-python3 build.py --prod          # production build → deploy/ (CDN images, API transport)
-node server/index.js             # reference API on :8080
-node tools/loadtest.mjs          # load + correctness suite (~35 s)
+node tools/build.mjs            # rebuild demo pages after editing src/
+node tools/build.mjs --prod     # rebuild deploy/
+node server/index.js            # reference API on :8080 (needs STAFF_PASSWORD/OWNER_PASSWORD or hashes, SESSION_SECRET)
+node tools/loadtest.mjs --base http://127.0.0.1:8080   # read-only contract + load checks
 ```
 
-### Two builds, two transports
+### Load test safety
 
-| Build | Images | Data |
-|---|---|---|
-| `index.html` / `staff.html` / `admin.html` | inline base64 (works offline, in any iframe) | `localStorage`, shared across the three pages |
-| `deploy/*` | `assets/img/*.jpg`, immutable 1-year cache | `POST /api/orders` with retry + idempotency |
+`tools/loadtest.mjs` is **read-only by default**. Write scenarios (order placement, status
+transitions, cancellation, idempotency) require `--write` and `LOADTEST_STAFF_PASSWORD` /
+`LOADTEST_OWNER_PASSWORD`.
 
-Demo build sizes after the Mid-Land rebuild: `index.html` 1.13 MB (of which ~989 KB is the
-inline photography, so it works with no network at all), `staff.html` 510 KB, `admin.html`
-207 KB. Production build: `deploy/index.html` **143 KB** with cached external images.
-
-`src/js/store.js` owns the switch (`window.OMNI_API`). Both transports go through
-`Omni.submitOrder()`, which retries three times with exponential backoff, sends an
-`Idempotency-Key`, queues a failed order in `localStorage`, keeps the cart intact and offers an
-explicit **Retry** — so a flaky network never loses or duplicates a table's order.
-
-## 6. Deploy (Vercel + Neon + ntfy)
-
-1. **Neon** → create a project, copy the pooled connection string, then
-   `psql "$DATABASE_URL" -f db/schema.sql`.
-2. Create the two accounts (bcrypt, never plaintext):
-   ```bash
-   node -e "console.log(require('bcryptjs').hashSync('your-staff-password', 10))"
-   ```
-   and insert them into `staff_users` with role `staff` / `owner`.
-3. **ntfy** → pick two hard-to-guess topics (or self-host from the Debian repo and set
-   `NTFY_URL`). Subscribe to both from the kitchen tablet and the waiters' phones.
-4. **Vercel** → import the repo and set the environment variables from `.env.example`:
-   `DATABASE_URL`, `RESTAURANT_SLUG`, `NTFY_URL`, `NTFY_TOPIC_KITCHEN`,
-   `NTFY_TOPIC_WAITERS`, `NTFY_TOKEN`, `SESSION_SECRET`.
-5. Point the customer page at the API instead of `localStorage`: `src/js/store.js` is written
-   as a mirror of the REST contract (`items()`, `orders()`, `createOrder()`, `setStatus()`), so
-   each method body becomes a `fetch('/api/…')` call and nothing else changes.
-6. Print the QR codes from **Staff → QR codes → SVG**, and set `menu_base_url` to your
-   deployed domain.
-
-## 7. Capacity
-
-Measured on a 2-vCPU box, single process — **25/25 assertions, 0 failed requests**:
-
-| Requirement | Result |
-|---|---|
-| 200 users at a time | 200 concurrent sessions, p95 94 ms |
-| 10,000 users a day | 10,000 sessions (12,000 requests) in 4.6 s, 0 failures |
-| 200 concurrent orders from different tables | 200 orders accepted at 1,687 req/s, p95 92 ms, all unique, all persisted |
-| Sustained order rate | 236 orders/s held for 10 s (p99 22 ms) |
-| Order integrity | 0 of 200 orders priced from client input — every line re-priced server-side |
-
-Full numbers, the eight scenarios and the bugs they caught: **`TEST-REPORT.md`**.
-What makes it hold up: server-side re-pricing, `Idempotency-Key` de-duplication, a per-table
-token bucket (60 ord/s) that cuts off a flooding device without touching real guests, ETag/CDN
-caching on the menu, gzip, paginated boards, fire-and-forget ntfy, and a 503 backpressure cap.
-
-## 8. Security notes
-
-* `DATABASE_URL` and all ntfy settings live only in Vercel environment variables; the
-  browser never sees them.
-* Passwords are bcrypt hashes in Neon, compared server-side by `api/auth.js`, which issues an
-  HttpOnly, SameSite=Lax cookie signed with `SESSION_SECRET`.
-* The demo build verifies a SHA-256 hash in the browser so you can click through it without a
-  server — that is **not** how the deployed build authenticates. Replace `Omni.verify()` with a
-  `POST /api/auth` when you wire the API.
-* Prices are always re-read from `menu_items` when an order is created, so a tampered cart
-  cannot change what the guest is charged.
-* A failed ntfy call never fails the order write.
-* Checkout is idempotent on both sides: the client sends `Idempotency-Key`, the database has a
-  partial unique index on `(restaurant_id, idempotency_key)`, so a retry can never create a
-  second ticket — verified by firing the same key 25× at once.
-
-## 9. Design system
-
-Warm ivory `#F7F4ED` · forest `#244B3B` · burnt orange `#E56A45` · charcoal `#242923` ·
-beige `#E6E0D5` · success `#287A50` · warning `#CB8A25` · error `#C84B43` · muted `#777D75`.
-
-All tokens are CSS variables at the top of `src/styles.css`, so a restaurant's brand colour
-can be swapped in one place. Motion is 150–300 ms on `cubic-bezier(.2,.8,.2,1)`, everything
-is 44 px touch targets, and `prefers-reduced-motion` disables animation entirely.
-
-Food images are external URLs in production (`menu_items.image_url`); the bundled photos here
-are only so the demo renders offline. Every image has an `onerror` fallback so a broken link
-never shows a broken card. Nothing is ever drawn on top of a food photo — dietary marks and
-tags live in the text row under the image.
-
-The Mid-Land logo is drawn as inline SVG (`logoSVG()` in `src/js/customer.js`), so the brand
-mark costs no request and scales from 26 px (favicon) to 72 px (restaurant sheet).
+Write tests are refused against the production hostname and against any non-loopback host
+unless both `--staging-writes` and `LOADTEST_ALLOW_STAGING_WRITES=1` are supplied. Run writes
+only against a disposable local/staging environment — never production data. Reports default
+to the OS temp directory (`--json <path>` overrides).
 
 ---
 
-Demo values in the owner dashboard come from generated sample history, not a real
-restaurant. Delete the local `omni.menu.v2` key (or press **Reset demo data**) to start over.
-#   D i g i t a l - M e n u  
- 
+## 6. Deploy (Vercel + Neon + ntfy)
+
+1. Create a Neon project and apply the schema:
+   `psql "$DATABASE_URL" -f db/schema.sql` (idempotent; safe on new and existing installs).
+2. Insert staff/owner accounts into `staff_users` with bcrypt hashes (see §3).
+3. Create two private ntfy topics (or self-host) and set the `NTFY_*` variables.
+4. Import the repo in Vercel and configure the environment variables from `.env.example`.
+   Build command: `node tools/build.mjs --prod` (or `npm run build`), output `deploy/`.
+5. Set `menu_base_url` on the `restaurants` row (or `MENU_BASE_URL`) to your deployed origin.
+6. Print QR codes from **Staff → QR codes → SVG**, one per table.
+
+`vercel.json` routes `/api/*`, applies security headers (CSP, `X-Content-Type-Options`,
+`Referrer-Policy`, `X-Frame-Options`), and caches static assets. No `/api/_metrics` endpoint
+exists; monitoring uses `/api/health` and `/api/stats`.
+
+---
+
+## 7. Security notes
+
+- Secrets (`DATABASE_URL`, `SESSION_SECRET`, ntfy tokens, password hashes) live only in
+  server-side env/DB; the browser bundle contains none of them.
+- Session cookies are HttpOnly, SameSite=Lax, Secure on Vercel/production (or with
+  `COOKIE_SECURE=1`), signed with HMAC-SHA256 (`SESSION_SECRET`) and verified with a
+  timing-safe comparison. Staff (`omni_session_staff`) and owner (`omni_session_owner`)
+  cookies are independent; a legacy `omni_session` cookie is still accepted for migration.
+- Login is rate-limited; response timing is padded with a dummy bcrypt comparison when the
+  account/role is missing.
+- Role checks are enforced on every privileged route (`/api/stats` owner-only; menu/tables/
+  order board staff or owner). Public table bill responses omit notes and internal fields.
+- Prices are always read from `menu_items` server-side; client prices are ignored.
+- Checkout is idempotent: `idempotency_key` + request hash + partial unique index prevent
+  duplicates; conflicting reuse returns `409`.
+- Order/table/menu inputs are validated and normalized; SQL uses parameterized Neon tagged
+  templates; JSON body size is bounded (`413`); errors are generic.
+- ntfy calls are fire-and-forget with a short timeout and never fail an order.
+- **Demo build** authenticates in-browser against demo hashes only. It is intended for
+  preview, not for real deployment; production relies on the API + bcrypt + signed cookies.
+
+---
+
+## 8. Testing
+
+- `tools/loadtest.mjs` — contract + load checks against the reference server or staging,
+  read-only by default, temp-dir JSON reports.
+- API handlers and the reference server were verified with isolated mock-SQL and localhost
+  contract suites (no real database connections), covering auth/session cookies, role-scoped
+  logout, menu ETag/304 and CRUD validation, tables by token, orders validation/GST/
+  idempotency/transitions/rate limiting, stats timezone and cancellation exclusion, CORS and
+  security headers.
+- The frontend data layer was verified in an isolated Node VM across local and API modes
+  (no seeding in API mode, no silent downgrade, refresh merging, pending queue dedupe/retry/
+  drop handling, auth and role-scoped logout, table/menu/order CRUD payloads).
+
+See `TEST-REPORT.md` for the latest results.
+
+---
+
+## 9. Design system
+
+Warm ivory `#F7F4ED`, forest `#244B3B`, burnt orange `#E56A45`, charcoal `#242923`, beige
+`#E6E0D5`, success `#287A50`, warning `#CB8A25`, error `#C84B43`, muted `#777D75`.
+
+Tokens are CSS variables at the top of `src/styles.css`. Touch targets are 44 px, typography
+uses the bundled system serif/sans stacks, and `prefers-reduced-motion` disables animation.
+The restaurant logo is inline SVG (`logoSVG()`), and every food image has an error fallback.

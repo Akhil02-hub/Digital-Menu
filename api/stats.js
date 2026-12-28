@@ -1,31 +1,42 @@
 // ============================================================
 // /api/stats  — the four numbers the owner actually looks at
 // ============================================================
-import { sql, restaurantId, json } from './_db.js';
+import { sql, restaurantId, json, BUSINESS_TZ } from './_db.js';
 import { requireRole } from './_auth.js';
 
 export default async function handler(req, res) {
+  if (req.method !== 'GET') {
+    res.setHeader('allow', 'GET');
+    return json(res, 405, { error: 'method not allowed' });
+  }
   const session = requireRole(req, ['owner']);
   if (!session) return json(res, 401, { error: 'unauthorised' });
   try {
     const rid = await restaurantId();
+    if (session.restaurantId && session.restaurantId !== rid) {
+      return json(res, 403, { error: 'forbidden' });
+    }
+    const tz = BUSINESS_TZ;
+
     const [today] = await sql`
       select coalesce(sum(total), 0) as revenue, count(*) as orders
       from orders
       where restaurant_id = ${rid} and type = 'order' and status <> 'cancelled'
-        and created_at >= date_trunc('day', now())`;
+        and business_date = (timezone(${tz}, now()))::date`;
     const [month] = await sql`
       select coalesce(sum(total), 0) as revenue, count(*) as orders
       from orders
       where restaurant_id = ${rid} and type = 'order' and status <> 'cancelled'
-        and created_at >= date_trunc('month', now())`;
+        and business_date >= date_trunc('month', (timezone(${tz}, now()))::date)::date`;
     const daily = await sql`
       select day, revenue, order_count from v_daily_revenue
-      where restaurant_id = ${rid} and day >= current_date - interval '13 days'
+      where restaurant_id = ${rid}
+        and day >= ((timezone(${tz}, now()))::date - interval '13 days')::date
       order by day`;
     const monthly = await sql`
       select month, revenue, order_count from v_monthly_revenue
-      where restaurant_id = ${rid} and month >= date_trunc('month', now()) - interval '5 months'
+      where restaurant_id = ${rid}
+        and month >= (date_trunc('month', (timezone(${tz}, now()))::date) - interval '5 months')::date
       order by month`;
     const menu = await sql`
       select count(*)::int as total,
@@ -35,7 +46,10 @@ export default async function handler(req, res) {
     return json(res, 200, {
       today: { revenue: Number(today.revenue) || 0, orders: Number(today.orders) || 0 },
       month: { revenue: Number(month.revenue) || 0, orders: Number(month.orders) || 0 },
-      menu: menu[0],
+      menu: {
+        total: Number((menu[0] || {}).total) || 0,
+        available: Number((menu[0] || {}).available) || 0
+      },
       daily: daily.map(d => ({
         day: d.day,
         revenue: Number(d.revenue) || 0,

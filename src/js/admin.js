@@ -45,10 +45,30 @@
   function fmtTime(ts) { return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }); }
 
   /* ---------- auth ---------- */
-  function bootAuth() {
-    if (Omni.session('admin')) return showApp();
+  var loginBound = false;
+  var appStarted = false;
+  function toastMsg(msg, kind) {
+    var stack = document.getElementById('toasts');
+    if (!stack) return;
+    var t = document.createElement('div');
+    t.className = 'toast' + (kind === 'error' ? '' : ' toast--success');
+    t.innerHTML = ic(kind === 'error' ? 'x' : 'check') + '<span></span>';
+    t.querySelector('span').textContent = msg;
+    stack.appendChild(t);
+    setTimeout(function () { t.classList.add('is-out'); setTimeout(function () { t.remove(); }, 220); }, 2600);
+  }
+  function errText(err) {
+    if (err && err.status === 401) return 'Session expired — sign in again.';
+    if (err && err.status === 403) return 'You do not have permission to do that.';
+    if (err && err.status === 409) return err.message === 'invalid status transition' ? 'That status change is not allowed.' : 'That already exists.';
+    if (err && err.status === 400) return 'Please check the details and try again.';
+    return 'Could not save — check your connection and try again.';
+  }
+  function showLogin() {
     $('#authScreen').style.display = '';
     $('#app').style.display = 'none';
+    if (loginBound) return;
+    loginBound = true;
     $('#pwToggle').addEventListener('click', function () {
       var pw = $('#pw'); pw.type = pw.type === 'password' ? 'text' : 'password';
     });
@@ -58,22 +78,49 @@
         if (ok) { Omni.login('admin'); $('#loginError').classList.remove('is-on'); showApp(); }
         else {
           var err = $('#loginError');
+          var msg = Omni.authError && Omni.authError();
+          if (msg) { var span = err.querySelector('span'); if (span) span.textContent = msg; }
           err.classList.remove('is-on'); void err.offsetWidth; err.classList.add('is-on');
           $('#pw').select();
         }
       });
     });
   }
-  function logout() { Omni.logout('admin'); location.reload(); }
+  function bootAuth() {
+    $('#authScreen').style.display = 'none';
+    $('#app').style.display = 'none';
+    Omni.checkSession('admin').then(function (ok) {
+      if (ok) showApp(); else showLogin();
+    });
+  }
+  function logout() { Promise.resolve(Omni.logout('admin')).then(function () { location.reload(); }); }
+
+  var refreshFailing = false;
+  function handleRefreshResult(ok) {
+    if (ok) { refreshFailing = false; return; }
+    var err = Omni.lastError && Omni.lastError();
+    if (err && err.status === 401) { showLogin(); return; }
+    if (!refreshFailing) {
+      refreshFailing = true;
+      toastMsg('Connection problem — showing the last loaded figures.', 'error');
+    }
+  }
 
   function showApp() {
     $('#authScreen').style.display = 'none';
     $('#app').style.display = 'grid';
+    if (appStarted) { renderAll(); return; }
+    appStarted = true;
     bindShell();
     renderAll();
-    if (Omni.mode() === 'api') Omni.refresh(true, true);
+    if (Omni.mode() === 'api') {
+      Omni.refresh(true, true).then(handleRefreshResult);
+    }
     setInterval(function () {
-      if (Omni.mode() === 'api') Omni.refresh(true, true);
+      if (!appStarted) return;
+      if (Omni.mode() === 'api') {
+        Omni.refresh(true, true).then(handleRefreshResult);
+      }
       renderAll();
     }, 30000);
   }
@@ -101,11 +148,34 @@
     $('#adminOrderGrid').addEventListener('click', function (e) {
       var b = e.target.closest('[data-act]');
       if (!b) return;
-      Omni.setStatus(b.getAttribute('data-id'), b.getAttribute('data-act'));
-      renderAll();
+      if (b.disabled) return;
+      var id = b.getAttribute('data-id');
+      var act = b.getAttribute('data-act');
+      b.disabled = true;
+      Promise.resolve().then(function () { return Omni.setStatus(id, act); }).then(function () {
+        toastMsg(act === 'cancelled' ? 'Order cancelled' : 'Status updated');
+        renderAll();
+      }).catch(function (err) {
+        toastMsg(errText(err), 'error');
+        renderAll();
+      });
     });
-    $('#resetBtn').addEventListener('click', function () { Omni.reset(); renderAll(); });
+    var resetBtn = $('#resetBtn');
+    if (resetBtn) {
+      if (Omni.mode() === 'api') {
+        var card = resetBtn.closest('.card');
+        if (card) card.style.display = 'none'; else resetBtn.style.display = 'none';
+      } else {
+        resetBtn.addEventListener('click', function () { Omni.reset(); renderAll(); });
+      }
+    }
     Omni.on('change', renderAll);
+    Omni.on('unauthorized', function () {
+      if ($('#app').style.display !== 'none') {
+        showLogin();
+        toastMsg('Session expired — sign in again.');
+      }
+    });
   }
 
   function renderAll() {
@@ -150,32 +220,33 @@
       { label: 'Total items', value: s.menuCount, meta: 'Across the menu', icon: 'dish' }
     ].map(statCard).join('');
 
+    var todayStart = Omni.startOfToday();
     $('#orderKpis').innerHTML = [
       { label: 'Open tickets', value: s.openOrders, meta: 'Not yet delivered', icon: 'clock', accent: true },
       { label: 'Orders today', value: s.todayOrders, meta: 'Since midnight', icon: 'bag' },
       { label: 'Revenue today', value: money(s.todayRevenue), meta: 'Including GST', icon: 'rupee' },
-      { label: 'Delivered today', value: Omni.orders().filter(function (o) { return o.status === 'delivered' && o.createdAt >= new Date().setHours(0, 0, 0, 0); }).length, meta: 'Completed tickets', icon: 'check' }
+      { label: 'Delivered today', value: Omni.orders().filter(function (o) { return o.type === 'order' && o.status === 'delivered' && o.createdAt >= todayStart; }).length, meta: 'Completed tickets', icon: 'check' }
     ].map(statCard).join('');
 
     $('#menuHealth').innerHTML = barRow('Available', s.availableCount, s.menuCount, 'var(--success)') +
       barRow('Unavailable', s.unavailableCount, s.menuCount, 'var(--error)') +
       Omni.categories().map(function (c) {
-        var n = Omni.items().filter(function (i) { return i.category === c.id; }).length;
+        var n = Omni.items().filter(function (i) { return String(i.category) === String(c.id); }).length;
         return barRow(c.name, n, s.menuCount, 'var(--forest)');
       }).join('');
   }
   function statCard(c) {
     return '<div class="stat' + (c.accent ? ' stat--accent' : '') + '">' +
       '<span class="stat__icon">' + ic(c.icon, 15) + '</span>' +
-      '<span class="stat__label">' + c.label + '</span>' +
+      '<span class="stat__label">' + esc(c.label) + '</span>' +
       '<span class="stat__value">' + c.value + '</span>' +
-      '<span class="stat__meta">' + c.meta + '</span></div>';
+      '<span class="stat__meta">' + esc(c.meta) + '</span></div>';
   }
   function barRow(label, value, max, color) {
-    var pct = max ? Math.round((value / max) * 100) : 0;
+    var pct = max ? Math.max(0, Math.min(100, Math.round((value / max) * 100))) : 0;
     return '<div style="margin-bottom:12px">' +
       '<div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px">' +
-        '<span style="font-weight:600">' + label + '</span><span style="color:var(--muted);font-variant-numeric:tabular-nums">' + value + '</span></div>' +
+        '<span style="font-weight:600">' + esc(label) + '</span><span style="color:var(--muted);font-variant-numeric:tabular-nums">' + esc(value) + '</span></div>' +
       '<div style="height:7px;border-radius:99px;background:var(--beige-soft);overflow:hidden">' +
         '<div style="height:100%;width:' + pct + '%;background:' + color + ';border-radius:99px;transition:width 500ms cubic-bezier(.2,.8,.2,1)"></div>' +
       '</div></div>';
@@ -278,13 +349,13 @@
 
   /* ---------- tables ---------- */
   function renderTodayOrders() {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
-    var list = Omni.orders().filter(function (o) { return o.type === 'order' && o.createdAt >= start.getTime(); }).slice(0, 12);
+    var start = Omni.startOfToday();
+    var list = Omni.orders().filter(function (o) { return o.type === 'order' && o.createdAt >= start; }).slice(0, 12);
     $('#todayOrders').innerHTML = list.length ? list.map(function (o) {
       return '<tr>' +
-        '<td style="font-weight:650">' + o.code + '</td>' +
-        '<td>Table ' + o.table + '</td>' +
-        '<td style="color:var(--muted)">' + (o.items || []).map(function (l) { return l.qty + '× ' + esc(l.name); }).join(', ') + '</td>' +
+        '<td style="font-weight:650">' + esc(o.code) + '</td>' +
+        '<td>Table ' + esc(o.table) + '</td>' +
+        '<td style="color:var(--muted)">' + (o.items || []).map(function (l) { return esc(l.qty) + '× ' + esc(l.name); }).join(', ') + '</td>' +
         '<td class="num">' + money(o.total) + '</td>' +
         '<td>' + badge(o) + '</td>' +
         '<td style="color:var(--muted)">' + fmtTime(o.createdAt) + '</td>' +
@@ -293,7 +364,7 @@
   }
   function renderRevTable(s) {
     $('#revTable').innerHTML = s.series.slice().reverse().map(function (d) {
-      return '<tr><td>' + d.date.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' }) + '</td>' +
+      return '<tr><td>' + d.date.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' }) + '</td>' +
         '<td class="num">' + d.orders + '</td>' +
         '<td class="num">' + money(d.revenue) + '</td>' +
         '<td class="num">' + money(d.orders ? d.revenue / d.orders : 0) + '</td></tr>';
@@ -301,10 +372,10 @@
   }
   function renderMenu(s) {
     var cats = Omni.categories();
-    var catName = function (id) { var c = cats.filter(function (x) { return x.id === id; })[0]; return c ? c.name : id; };
+    var catName = function (id) { var c = cats.filter(function (x) { return String(x.id) === String(id); })[0]; return c ? c.name : id; };
     $('#adminMenuTable').innerHTML = Omni.items().map(function (i) {
       return '<tr>' +
-        '<td><div class="tbl__dish"><div class="tbl__thumb"><img src="' + Omni.itemImage(i) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+        '<td><div class="tbl__dish"><div class="tbl__thumb"><img src="' + esc(Omni.itemImage(i)) + '" alt="" loading="lazy" data-fallback="' + esc(Omni.fallbackSVG()) + '"></div>' +
           '<div><div class="tbl__name">' + esc(i.name) + '</div><div class="tbl__cat">' + (i.veg ? 'Veg' : 'Non-veg') + (i.tag ? ' · ' + esc(i.tag) : '') + '</div></div></div></td>' +
         '<td>' + esc(catName(i.category)) + '</td>' +
         '<td class="num">' + money(i.price) + '</td>' +
@@ -315,38 +386,59 @@
   function badge(o) {
     if (o.type === 'bill') return '<span class="badge badge--bill"><i></i>Bill request</span>';
     if (o.type === 'water') return '<span class="badge badge--water"><i></i>Water request</span>';
-    return '<span class="badge badge--' + o.status + '"><i></i>' + o.status.charAt(0).toUpperCase() + o.status.slice(1) + '</span>';
+    return '<span class="badge badge--' + esc(o.status) + '"><i></i>' + esc(o.status.charAt(0).toUpperCase() + o.status.slice(1)) + '</span>';
   }
   function renderOrders() {
+    var isOpen = function (o) { return o.status !== 'delivered' && o.status !== 'cancelled'; };
     var list = Omni.orders().filter(function (o) {
-      if (orderFilter === 'active') return o.status !== 'delivered';
+      if (orderFilter === 'active') return isOpen(o);
       if (orderFilter === 'delivered') return o.status === 'delivered';
+      if (orderFilter === 'cancelled') return o.status === 'cancelled';
       return true;
     }).slice(0, 40);
     $('#adminOrderGrid').innerHTML = list.length ? list.map(function (o) {
+      var isBill = o.type === 'bill';
+      var billTotal = isBill ? Omni.ordersForTable(o.table, Omni.openBillSince()).reduce(function (a, b) { return a + b.total; }, 0) : 0;
       var items = (o.items || []).length
         ? '<ul class="order-items">' + o.items.map(function (l) {
-          return '<li><span><span class="qty">' + l.qty + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
+          return '<li><span><span class="qty">' + esc(l.qty) + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
             '<span class="line-total">' + money(l.price * l.qty) + '</span></li>';
         }).join('') + '</ul>'
-        : '<div class="order-items" style="display:block"><span style="font-size:12.5px;color:var(--muted)">Guest requested the bill for table ' + o.table + '</span></div>';
-      return '<article class="order-card order-card--' + (o.type === 'order' ? o.status : o.type) + '">' +
-        '<div class="order-card__top"><div><div class="order-no">' + o.code + '</div>' +
-          '<span class="order-table">' + ic('bag', 12) + 'Table ' + o.table + '</span></div>' +
+        : '<div class="order-items" style="display:block"><span style="font-size:12.5px;color:var(--muted)">Guest requested the bill for table ' + esc(o.table) + '</span></div>';
+      var actions = '';
+      if (o.status === 'cancelled') {
+        actions = '<span class="badge badge--cancelled"><i></i>Cancelled</span>';
+      } else if (o.status === 'delivered') {
+        actions = '<span class="badge badge--delivered"><i></i>' + (o.type === 'order' ? 'Delivered' : 'Resolved') + '</span>';
+      } else if (o.type === 'order') {
+        var next = o.status === 'new' ? { act: 'preparing', label: 'Start preparing' }
+          : o.status === 'preparing' ? { act: 'ready', label: 'Mark ready' }
+          : o.status === 'ready' ? { act: 'delivered', label: 'Mark delivered' } : null;
+        if (next) actions += '<button class="btn btn--sm" data-act="' + next.act + '" data-id="' + esc(o.id) + '">' + next.label + '</button>';
+        actions += ' <button class="btn btn--soft btn--sm" data-act="cancelled" data-id="' + esc(o.id) + '">Cancel</button>';
+      } else {
+        actions = '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">Resolve request</button>';
+      }
+      return '<article class="order-card order-card--' + esc(o.type === 'order' ? o.status : o.type) + '">' +
+        '<div class="order-card__top"><div><div class="order-no">' + esc(o.code) + '</div>' +
+          '<span class="order-table">' + ic('bag', 12) + 'Table ' + esc(o.table) + '</span></div>' +
           '<div style="text-align:right"><div class="order-time">' + fmtTime(o.createdAt) + '</div><div style="margin-top:6px">' + badge(o) + '</div></div></div>' +
         items +
-        '<div class="order-card__foot"><div class="order-total"><small>Total</small>' + money(o.total) + '</div>' +
-          '<div class="order-actions">' +
-            (o.status !== 'delivered' && o.type === 'order'
-              ? '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">Mark delivered</button>'
-              : o.status === 'delivered'
-                ? '<span class="badge badge--delivered"><i></i>Delivered</span>'
-                : '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">Resolve request</button>') +
-          '</div></div></article>';
+        '<div class="order-card__foot"><div class="order-total"><small>Total</small>' + money(isBill ? billTotal : o.total) + '</div>' +
+          '<div class="order-actions">' + actions + '</div></div></article>';
     }).join('') : '<div class="empty" style="grid-column:1/-1"><h3>Nothing to show</h3><p>No tickets match this filter.</p></div>';
   }
 
   function start() {
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || !img.tagName || img.tagName !== 'IMG') return;
+      var fb = img.getAttribute('data-fallback');
+      if (fb && img.dataset && img.dataset.fbApplied !== '1') {
+        img.dataset.fbApplied = '1';
+        img.src = fb;
+      }
+    }, true);
     bootAuth();
     window.addEventListener('storage', function () { renderAll(); });
   }

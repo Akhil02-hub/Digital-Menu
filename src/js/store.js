@@ -15,6 +15,45 @@
   var KEY = 'omni.menu.v3';
   var OPEN_BILL_WINDOW = 4 * 60 * 60 * 1000;   // a table's open bill = orders from the last 4 hours
   var CUR = '\u20B9';
+  var IST_OFFSET_MS = 330 * 60 * 1000;         // Asia/Kolkata, no DST
+
+  /* ---------- business-day helpers (Asia/Kolkata) ---------- */
+  function istParts(ms) {
+    var d = new Date((ms == null ? Date.now() : ms) + IST_OFFSET_MS);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() };
+  }
+  function dayKey(ms) {
+    var p = istParts(ms);
+    return p.y + '-' + ('0' + (p.m + 1)).slice(-2) + '-' + ('0' + p.d).slice(-2);
+  }
+  function dayStartMs(ms) {
+    var p = istParts(ms);
+    return Date.UTC(p.y, p.m, p.d) - IST_OFFSET_MS;
+  }
+  function monthKey(ms) {
+    var p = istParts(ms);
+    return p.y + '-' + ('0' + (p.m + 1)).slice(-2);
+  }
+  function safeHttpUrl(url) {
+    if (typeof url !== 'string') return '';
+    var raw = url.trim();
+    if (!raw) return '';
+    try {
+      var base = window.location && /^https?:/i.test(window.location.protocol) ? window.location.href : 'https://example.invalid/';
+      var u = new URL(raw, base);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      return u.href;
+    } catch (e) { return ''; }
+  }
+  function safeImageUrl(url) {
+    if (typeof url !== 'string') return '';
+    var raw = url.trim();
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return safeHttpUrl(raw);
+    if (/^data:image\/svg\+xml[;,]/i.test(raw)) return raw;
+    if (/^assets\//i.test(raw)) return raw;
+    return '';
+  }
 
   /* ---------- seed menu ---------- */
   /* Mid-Land Restaurant, Kodad — highway dine-in on the Hyderabad–Vijayawada road.
@@ -74,16 +113,44 @@
   // Menu prices are what the guest pays: 5 % GST is already inside them, so an
   // order total is simply the sum of the line prices. `taxPart()` recovers the
   // tax component for the owner's reports — it is never added on top again.
-  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://mid-land-menu.vercel.app/' };
+  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://omni-sitee.vercel.app/' };
   function taxPart(subtotal, rate) {
     var r = Number(rate == null ? SETTINGS.taxRate : rate) || 0;
     return Math.round((subtotal * r) / (100 + r));
   }
 
   /* ---------- storage ---------- */
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function defaultRestaurant() {
+    var r = clone(RESTAURANT);
+    return r;
+  }
+  function defaultSettings() {
+    var s = clone(SETTINGS);
+    return s;
+  }
+  function blankApiState() {
+    return {
+      monthHistory: {},
+      restaurant: defaultRestaurant(),
+      settings: defaultSettings(),
+      categories: [],
+      items: [],
+      tables: [],
+      orders: [],
+      notifications: [],
+      counter: 1
+    };
+  }
   var memory = null;
+  function isApiMode() { return TRANSPORT.mode === 'api'; }
   function read() {
     if (memory) return memory;
+    if (isApiMode()) {
+      // Never mix local demo history into the real API build.
+      memory = blankApiState();
+      return memory;
+    }
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) { memory = JSON.parse(raw); return memory; }
@@ -94,7 +161,9 @@
   }
   function write(db) {
     memory = db;
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    if (!isApiMode()) {
+      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    }
     emit('change', db);
   }
 
@@ -196,7 +265,7 @@
     for (var m = 5; m >= 3; m--) {
       var ms = new Date(today.getFullYear(), today.getMonth() - m, 1);
       var base = 505000 + (5 - m) * 27000 + Math.round(r() * 22000);
-      monthHistory[ms.getFullYear() + '-' + (ms.getMonth() + 1)] = {
+      monthHistory[ms.getFullYear() + '-' + ('0' + (ms.getMonth() + 1)).slice(-2)] = {
         revenue: base,
         orders: Math.round(base / (520 + r() * 90))
       };
@@ -227,13 +296,22 @@
 
   /* ---------- helpers ---------- */
   function money(n) {
-    var v = Math.round(Number(n) || 0);
-    return CUR + v.toLocaleString('en-IN');
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    var opts = Number.isInteger(v)
+      ? { maximumFractionDigits: 0 }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    return CUR + v.toLocaleString('en-IN', opts);
   }
   function itemImage(item) {
     if (!item) return '';
-    if (item.image) return item.image;
-    return (window.FOOD_IMAGES && window.FOOD_IMAGES[item.img]) || '';
+    if (item.image) {
+      var safe = safeImageUrl(item.image);
+      if (safe) return safe;
+    }
+    var img = (window.FOOD_IMAGES && item.img && window.FOOD_IMAGES[item.img]) || '';
+    if (img && /^data:image\/svg\+xml[;,]/i.test(img)) return img;
+    if (img && safeImageUrl(img)) return safeImageUrl(img);
+    return fallbackSVG();
   }
   function fallbackSVG() {
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -242,9 +320,8 @@
   }
   function todayStats() {
     var db = read();
-    var start = new Date(); start.setHours(0, 0, 0, 0);
-    var s = start.getTime();
-    var todays = db.orders.filter(function (o) { return o.type === 'order' && o.createdAt >= s; });
+    var s = dayStartMs();
+    var todays = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled' && o.createdAt >= s; });
     var revenue = todays.reduce(function (a, o) { return a + o.total; }, 0);
     return { revenue: revenue, count: todays.length, orders: todays };
   }
@@ -289,6 +366,7 @@
   function mapApiItem(i) {
     var seed = SEED_ITEMS.filter(function (s) { return s.name === i.name; })[0];
     var rawCat = i.category_id != null ? i.category_id : i.category;
+    var image = safeImageUrl(i.image_url || i.image || '');
     return {
       id: i.id,
       name: i.name,
@@ -296,7 +374,7 @@
       price: Number(i.price) || 0,
       category: rawCat == null ? '' : String(rawCat),
       img: seed ? seed.img : i.img,
-      image: i.image_url || i.image || '',
+      image: image,
       veg: i.is_veg != null ? !!i.is_veg : (i.veg !== false),
       available: i.is_available != null ? !!i.is_available : (i.available !== false),
       water: i.is_water != null ? !!i.is_water : !!i.water,
@@ -324,33 +402,48 @@
   var PENDING_KEY = 'omni.pending.v1';
   var PENDING_MAX_ATTEMPTS = 5;
   var PENDING_MAX_AGE = 12 * 60 * 60 * 1000;
+  var PENDING_MAX_ENTRIES = 20;
   var flushInFlight = null;
+  var lastApiError = null;
+  var droppedPending = [];
 
   function uuid() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
     return 'k-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
+  function isRetryableError(err) {
+    if (!err) return true;
+    if (err.status === undefined || err.status === null) return true;
+    return err.status === 408 || err.status === 429 || err.status >= 500;
+  }
 
-  /** fetch with a hard timeout and exponential backoff on 429/5xx/network */
+  /** fetch with a hard timeout and exponential backoff on 429/5xx/network.
+   *  Never silently switches the app to demo mode: in API mode the UI must
+   *  surface outages instead of showing fake seeded orders. */
   function apiFetch(path, options, attempt, maxAttempts) {
     attempt = attempt || 1;
     maxAttempts = maxAttempts || TRANSPORT.attempts;
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TRANSPORT.timeout);
-    var opts = Object.assign({}, options);
+    var opts = Object.assign({ credentials: 'same-origin' }, options);
     if (ctrl) opts.signal = ctrl.signal;
 
     return fetch(TRANSPORT.base + path, opts).then(function (res) {
       clearTimeout(timer);
-      if (res.ok) return res.json();
+      if (res.ok) {
+        lastApiError = null;
+        return res.json().catch(function () { return null; });
+      }
       var retryable = res.status === 429 || res.status === 408 || res.status >= 500;
       var err = new Error('HTTP ' + res.status);
       err.status = res.status;
       err.retryable = retryable;
+      if (res.status === 401 && path.indexOf('/api/auth') !== 0) emit('unauthorized', path);
       throw err;
     }).catch(function (err) {
       clearTimeout(timer);
-      var canRetry = attempt < maxAttempts && (err.retryable !== false);
+      lastApiError = err;
+      var canRetry = attempt < maxAttempts && err.retryable !== false && isRetryableError(err);
       if (!canRetry) throw err;
       var wait = 250 * Math.pow(2, attempt - 1) + Math.random() * 120;
       return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
@@ -360,22 +453,31 @@
   }
 
   function readPending() {
-    try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch (e) { return []; }
+    try {
+      var list = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
   }
   function writePending(list) {
-    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-20))); } catch (e) {}
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-PENDING_MAX_ENTRIES))); } catch (e) {}
+  }
+  function pendingSlot(item) {
+    return String((item.payload && item.payload.table) || '') + '|' + String((item.payload && item.payload.type) || 'order');
   }
   function queuePending(payload, key) {
-    var list = readPending().filter(function (x) { return x.key !== key; });
+    var list = readPending();
+    var slot = pendingSlot({ payload: payload });
+    // A newer checkout for the same table/type supersedes older unsent ones.
+    list = list.filter(function (x) { return x.key !== key && pendingSlot(x) !== slot; });
     list.push({ key: key, payload: payload, at: Date.now(), attempts: 0 });
-    writePending(list.slice(-20));
+    writePending(list);
   }
-  function prunePending(list) {
-    var now = Date.now();
-    return list.filter(function (x) {
-      var attempts = x.attempts || 0;
-      return attempts < PENDING_MAX_ATTEMPTS && (now - (x.at || 0)) < PENDING_MAX_AGE;
-    });
+  function dropPendingItem(item, reason) {
+    writePending(readPending().filter(function (x) { return x.key !== item.key; }));
+    var dropped = { key: item.key, table: item.payload && item.payload.table, type: item.payload && item.payload.type, reason: reason, at: Date.now() };
+    droppedPending.push(dropped);
+    droppedPending = droppedPending.slice(-10);
+    emit('pendingDropped', dropped);
   }
 
   /* ---------- public API ---------- */
@@ -400,6 +502,38 @@
     saveItem: function (patch) {
       var db = read();
       var isNew = !patch.id;
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(patch.category)) || Number(patch.category) <= 0) {
+          return Promise.reject(new Error('Choose a menu category'));
+        }
+        var payload = {
+          name: String(patch.name || '').trim(),
+          description: patch.desc != null ? String(patch.desc) : '',
+          price: Number(patch.price),
+          categoryId: Number(patch.category),
+          imageUrl: patch.image ? String(patch.image).trim() : null,
+          isVeg: patch.veg !== false,
+          isAvailable: patch.available !== false,
+          tag: patch.tag ? String(patch.tag) : null
+        };
+        if (typeof patch.water !== 'undefined') payload.isWater = !!patch.water;
+        if (!isNew && !patch.tag) {
+          var current = db.items.filter(function (x) { return String(x.id) === String(patch.id); })[0];
+          if (current && current.tag) payload.tag = current.tag;
+        }
+        var opts;
+        if (isNew) {
+          opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
+        } else {
+          opts = { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: Number(patch.id) }, payload)) };
+        }
+        return apiFetch('/api/menu', opts, 1, isNew ? 1 : 2).then(function (res) {
+          return Omni.refresh(false).then(function () {
+            var saved = res && res.item ? mapApiItem(res.item) : null;
+            return Object.assign({}, patch, saved || {});
+          });
+        });
+      }
       if (!isNew) {
         db.items = db.items.map(function (x) { return String(x.id) === String(patch.id) ? Object.assign({}, x, patch) : x; });
       } else {
@@ -407,60 +541,59 @@
         db.items.push(patch);
       }
       write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api') {
-        var payload = {
-          name: patch.name,
-          description: patch.desc != null ? patch.desc : '',
-          price: Number(patch.price) || 0,
-          categoryId: Number(patch.category) || null,
-          imageUrl: patch.image ? patch.image : null,
-          isVeg: patch.veg !== false,
-          isAvailable: patch.available !== false,
-          tag: patch.tag || null
-        };
-        var opts;
-        if (isNew) {
-          opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
-        } else {
-          opts = { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: Number(patch.id) }, payload)) };
-        }
-        apiFetch('/api/menu', opts).then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('saveItem', err); Omni.refresh(false); });
-      }
       return patch;
     },
     deleteItem: function (id) {
       var db = read();
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(id))) return Promise.reject(new Error('Bad item id'));
+        return apiFetch('/api/menu?id=' + encodeURIComponent(id), { method: 'DELETE' }, 1, 2).then(function () {
+          return Omni.refresh(false);
+        });
+      }
       db.items = db.items.filter(function (x) { return String(x.id) !== String(id); });
       write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api' && Number.isFinite(Number(id))) {
-        apiFetch('/api/menu?id=' + encodeURIComponent(id), { method: 'DELETE' })
-          .then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('deleteItem', err); Omni.refresh(false); });
-      }
+      return true;
     },
     setAvailability: function (id, available) {
       var db = read();
-      db.items = db.items.map(function (x) { return String(x.id) === String(id) ? Object.assign({}, x, { available: !!available }) : x; });
-      write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api' && Number.isFinite(Number(id))) {
-        apiFetch('/api/menu', {
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(id))) return Promise.reject(new Error('Bad item id'));
+        return apiFetch('/api/menu', {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: Number(id), isAvailable: !!available })
-        }).then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('setAvailability', err); Omni.refresh(false); });
+        }, 1, 2).then(function () { return Omni.refresh(false); });
       }
+      db.items = db.items.map(function (x) { return String(x.id) === String(id) ? Object.assign({}, x, { available: !!available }) : x; });
+      write(db); emit('menu', db.items);
+      return true;
     },
 
-    addTable: function (num) {
+    addTable: function (num, seats) {
       var db = read();
       var digits = String(num == null ? '' : num).replace(/\D/g, '');
       var n = Number(digits);
       if (!digits || !Number.isFinite(n) || n < 1 || n > 99) return null;
       var t = ('0' + n).slice(-2);
       if (db.tables.some(function (x) { return x.table === t; })) return null;
-      db.tables.push({ table: t, seats: 4 });
+      if (TRANSPORT.mode === 'api') {
+        return apiFetch('/api/tables', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ table: t, seats: Number(seats) || 4 })
+        }, 1, 1).then(function (res) {
+          var row = (res && res.table) || { table: t, seats: Number(seats) || 4 };
+          db.tables.push({ table: String(row.table), seats: Number(row.seats) || 4 });
+          db.tables.sort(function (a, b) { return a.table.localeCompare(b.table); });
+          write(db); emit('menu', db.items);
+          return t;
+        }).catch(function (err) {
+          if (err && err.status === 409) return null;
+          throw err;
+        });
+      }
+      db.tables.push({ table: t, seats: Number(seats) || 4 });
       db.tables.sort(function (a, b) { return a.table.localeCompare(b.table); });
       write(db); emit('menu', db.items);
       return t;
@@ -470,9 +603,12 @@
       return read().orders.slice().sort(function (a, b) { return b.createdAt - a.createdAt; });
     },
     ordersForTable: function (table, sinceMs) {
-      var since = sinceMs || 0;
+      var since = Number(sinceMs) || 0;
+      var t = String(table);
       return read().orders
-        .filter(function (o) { return o.table === table && o.type === 'order' && o.createdAt >= since; })
+        .filter(function (o) {
+          return String(o.table) === t && o.type === 'order' && o.status !== 'cancelled' && o.createdAt >= since;
+        })
         .sort(function (a, b) { return a.createdAt - b.createdAt; });
     },
     openRequests: function (table) {
@@ -502,12 +638,15 @@
           .sort(function (a, b) { return a.createdAt - b.createdAt; });
       };
       if (TRANSPORT.mode === 'api') {
-        return apiFetch('/api/orders?table=' + encodeURIComponent(t) + '&limit=' + (limit || 50))
-          .then(function (res) {
-            var rows = (res.orders || res.items || []).map(normalizeOrder).filter(Boolean);
-            tableCache[t] = rows;
-            return keep(rows);
-          });
+        // `since` is explicit so a visit that started before midnight keeps its
+        // earlier orders on the bill instead of resetting at the business day.
+        var url = '/api/orders?table=' + encodeURIComponent(t) + '&limit=' + (limit || 50) +
+          '&since=' + encodeURIComponent(Math.floor(since));
+        return apiFetch(url).then(function (res) {
+          var rows = (res.orders || res.items || []).map(normalizeOrder).filter(Boolean);
+          tableCache[t] = rows;
+          return keep(rows);
+        });
       }
       return Promise.resolve(keep(read().orders));
     },
@@ -541,27 +680,36 @@
     },
     setStatus: function (id, status) {
       var db = read();
+      if (TRANSPORT.mode === 'api') {
+        return apiFetch('/api/orders', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: id, status: status })
+        }, 1, 2).then(function (res) {
+          var updated = res && res.order ? normalizeOrder(res.order) : null;
+          if (updated) {
+            db.orders = db.orders.map(function (o) { return String(o.id) === String(updated.id) ? updated : o; });
+            write(db); emit('orders', updated);
+          }
+          return updated;
+        });
+      }
       var target = null;
       db.orders = db.orders.map(function (o) {
         if (String(o.id) !== String(id)) return o;
-        target = Object.assign({}, o, { status: status, deliveredAt: status === 'delivered' ? Date.now() : o.deliveredAt });
+        target = Object.assign({}, o, {
+          status: status,
+          deliveredAt: status === 'delivered' ? Date.now() : (status === 'cancelled' ? o.deliveredAt : null)
+        });
         return target;
       });
+      if (!target) return null;
       write(db); emit('orders', target);
-      if (TRANSPORT.mode === 'api' && target) {
-        var body = { id: target.id, status: status };
-        apiFetch('/api/orders', {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body)
-        }).then(function () { return Omni.refresh(true, false); })
-          .catch(function (err) { console.error('setStatus', err); Omni.refresh(true, false); });
-      }
       return target;
     },
     requestWater: function (table) {
       var w = Omni.waterItem() || {};
-      var payload = { table: table, type: 'water', items: [{ itemId: w.id, name: 'Chilled Water Bottle', price: w.price || 20, qty: 1 }] };
+      var payload = { table: table, type: 'water', items: [{ itemId: w.id, name: w.name || 'Chilled Water Bottle', price: w.price || 20, qty: 1 }] };
       if (TRANSPORT.mode === 'api') return Omni.submitOrder(payload);
       return Omni.createOrder(payload);
     },
@@ -583,12 +731,18 @@
           headers: { 'content-type': 'application/json', 'idempotency-key': key },
           body: JSON.stringify(body)
         }).then(function (res) {
-          Omni.flushPending();
+          // The guest has moved on to this order; older unsent checkouts for the
+          // same table/type are stale and must not be replayed on top of it.
+          var slot = pendingSlot({ payload: body });
+          var stale = readPending().filter(function (x) { return x.key !== key && pendingSlot(x) === slot; });
+          stale.forEach(function (x) { dropPendingItem(x, 'superseded'); });
+          writePending(readPending().filter(function (x) { return x.key !== key; }));
           return res.order;
         }).catch(function (err) {
           // Only queue transport/5xx failures; validation errors (4xx) won't succeed on retry.
-          if (err && (err.status === undefined || err.status === 408 || err.status === 429 || err.status >= 500)) {
+          if (isRetryableError(err)) {
             queuePending(body, key);
+            err.queued = true;
           }
           throw err;
         });
@@ -607,15 +761,22 @@
     },
 
     /** Retry anything that failed while the guest was offline.
-       * Bounded: each entry gets a small number of attempts across page loads,
-       * and a flush cannot start while another one is running. This keeps a
-       * broken API from turning every boot into an order-retry storm. */
+       * Each entry gets a bounded number of real attempts; non-retryable 4xx
+       * responses drop immediately and every dropped checkout is surfaced via
+       * the `pendingDropped` event so the guest is never left guessing. */
     flushPending: function () {
       if (TRANSPORT.mode !== 'api') return Promise.resolve(0);
       if (flushInFlight) return flushInFlight;
 
-      var list = prunePending(readPending());
-      writePending(list);
+      var now = Date.now();
+      var stored = readPending();
+      var expired = stored.filter(function (x) { return !x.at || now - x.at > PENDING_MAX_AGE; });
+      var exhausted = stored.filter(function (x) {
+        return expired.indexOf(x) === -1 && (x.attempts || 0) >= PENDING_MAX_ATTEMPTS;
+      });
+      expired.forEach(function (x) { dropPendingItem(x, 'expired'); });
+      exhausted.forEach(function (x) { dropPendingItem(x, 'attempts'); });
+      var list = readPending();
       if (!list.length) return Promise.resolve(0);
 
       var sent = 0;
@@ -628,11 +789,14 @@
           }, 1, 1).then(function () {
             sent++;
             writePending(readPending().filter(function (x) { return x.key !== item.key; }));
-          }).catch(function () {
+          }).catch(function (err) {
+            if (!isRetryableError(err)) {
+              dropPendingItem(item, 'rejected');
+              return;
+            }
             var attempts = (item.attempts || 0) + 1;
             if (attempts >= PENDING_MAX_ATTEMPTS) {
-              writePending(readPending().filter(function (x) { return x.key !== item.key; }));
-              console.warn('Dropping pending order after ' + attempts + ' attempts:', item.key);
+              dropPendingItem(item, 'attempts');
             } else {
               writePending(readPending().map(function (x) {
                 return x.key === item.key ? Object.assign({}, x, { attempts: attempts }) : x;
@@ -650,6 +814,8 @@
       return flushInFlight;
     },
     pendingCount: function () { return readPending().length; },
+    droppedPending: function () { return droppedPending.slice(); },
+    lastError: function () { return lastApiError; },
     mode: function () { return TRANSPORT.mode; },
 
     /* ---------- server refresh (production API mode) ----------
@@ -657,9 +823,13 @@
        latest menu / orders / stats from /api and emits the usual events so the
        pages re-render through their existing listeners. */
     refresh: function (includeOrders, includeStats) {
-      if (TRANSPORT.mode !== 'api') return Promise.resolve();
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(true);
       var db = read();
+      var failed = false;
+      var loadedMenu = false;
+      var loadedOrders = false;
       var jobs = [];
+
       jobs.push(apiFetch('/api/menu').then(function (res) {
         if (res && Array.isArray(res.categories)) {
           db.categories = res.categories.map(function (c) {
@@ -669,27 +839,63 @@
         if (res && Array.isArray(res.items)) {
           db.items = res.items.map(mapApiItem);
         }
-        write(db);
-        emit('menu', db.items);
+        if (res && res.restaurant) {
+          var r = res.restaurant;
+          db.restaurant = Object.assign(defaultRestaurant(), db.restaurant || {});
+          if (r.name) db.restaurant.name = r.name;
+          if (r.tagline != null) db.restaurant.tagline = r.tagline;
+          if (r.logoUrl) db.restaurant.logoUrl = safeImageUrl(r.logoUrl);
+          if (r.menuBaseUrl) db.restaurant.menuBaseUrl = r.menuBaseUrl;
+        }
+        if (res && res.settings) {
+          var nextSettings = Object.assign(defaultSettings(), db.settings || {});
+          if (res.settings.taxRate != null) nextSettings.taxRate = Number(res.settings.taxRate);
+          if (typeof res.settings.taxInclusive === 'boolean') nextSettings.taxInclusive = res.settings.taxInclusive;
+          if (res.settings.menuBaseUrl) nextSettings.menuBaseUrl = res.settings.menuBaseUrl;
+          if (res.settings.currency) nextSettings.currency = res.settings.currency;
+          db.settings = nextSettings;
+        }
+        loadedMenu = true;
+      }).catch(function (err) {
+        failed = true;
+        console.error('refresh menu', err && err.message ? err.message : err);
       }));
+
+      if (includeOrders || includeStats) {
+        jobs.push(apiFetch('/api/tables').then(function (res) {
+          if (res && Array.isArray(res.tables)) {
+            db.tables = res.tables.map(function (t) {
+              return { table: String(t.table), seats: Number(t.seats) || 4 };
+            }).sort(function (a, b) { return a.table.localeCompare(b.table); });
+          }
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh tables', err && err.message ? err.message : err);
+        }));
+      }
       if (includeOrders) {
         jobs.push(apiFetch('/api/orders?limit=200').then(function (res) {
           db.orders = (res && res.orders ? res.orders : []).map(normalizeOrder).filter(Boolean);
-          write(db);
-          emit('orders', null);
+          loadedOrders = true;
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh orders', err && err.message ? err.message : err);
         }));
       }
       if (includeStats) {
         jobs.push(apiFetch('/api/stats').then(function (res) {
           apiStats = res;
-          write(db);
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh stats', err && err.message ? err.message : err);
         }));
       }
+
       return Promise.all(jobs).then(function () {
-        return true;
-      }, function (err) {
-        console.error('refresh', err);
-        return false;
+        write(db);
+        if (loadedMenu) emit('menu', db.items);
+        if (loadedOrders) emit('orders', null);
+        return !failed;
       });
     },
 
@@ -697,13 +903,11 @@
     stats: function () {
       var db = read();
       var now = new Date();
-      var dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      var monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+      var p = istParts(now.getTime());
+      var dayStart = Date.UTC(p.y, p.m, p.d) - IST_OFFSET_MS;
+      var monthStart = Date.UTC(p.y, p.m, 1) - IST_OFFSET_MS;
       if (TRANSPORT.mode === 'api' && apiStats && apiStats.today) {
         var s = apiStats;
-        var dayKey = function (d) {
-          return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
-        };
         var dailyMap = {};
         (s.daily || []).forEach(function (d) {
           var k = String(d.day || '').slice(0, 10);
@@ -711,12 +915,12 @@
         });
         var series = [];
         for (var di = 13; di >= 0; di--) {
-          var dd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - di);
-          var hit = dailyMap[dayKey(dd)] || { revenue: 0, orders: 0 };
+          var dd = new Date(Date.UTC(p.y, p.m, p.d - di));
+          var hit = dailyMap[dd.toISOString().slice(0, 10)] || { revenue: 0, orders: 0 };
           series.push({
             date: dd,
-            label: dd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-            short: dd.getDate(),
+            label: dd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+            short: dd.getUTCDate(),
             revenue: Math.round(hit.revenue * 100) / 100,
             orders: hit.orders
           });
@@ -728,11 +932,11 @@
         });
         var months = [];
         for (var mi = 5; mi >= 0; mi--) {
-          var md = new Date(now.getFullYear(), now.getMonth() - mi, 1);
-          var mk = md.getFullYear() + '-' + ('0' + (md.getMonth() + 1)).slice(-2);
+          var md = new Date(Date.UTC(p.y, p.m - mi, 1));
+          var mk = md.toISOString().slice(0, 7);
           var mh = monthMap[mk] || { revenue: 0, orders: 0 };
           months.push({
-            label: md.toLocaleDateString('en-IN', { month: 'short' }),
+            label: md.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
             revenue: Math.round(mh.revenue * 100) / 100,
             orders: mh.orders
           });
@@ -741,9 +945,9 @@
         var apiTodayOrders = Number(s.today.orders) || 0;
         var apiMonthRev = Number((s.month || {}).revenue) || 0;
         var apiMonthOrders = Number((s.month || {}).orders) || 0;
-        var menuTotal = s.menu ? Number(s.menu.total) || db.items.length : db.items.length;
-        var menuAvail = s.menu ? Number(s.menu.available) || 0 : db.items.filter(function (x) { return x.available; }).length;
-        var lastWeekRev = series.length >= 8 ? series[7].revenue : 0;
+        var menuTotal = s.menu && s.menu.total != null ? Number(s.menu.total) || 0 : db.items.length;
+        var menuAvail = s.menu && s.menu.available != null ? Number(s.menu.available) || 0 : db.items.filter(function (x) { return x.available; }).length;
+        var lastWeekRev = series[6] ? series[6].revenue : 0; // 7 days ago
         return {
           todayRevenue: apiTodayRev,
           todayOrders: apiTodayOrders,
@@ -757,49 +961,55 @@
           openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered' && o.status !== 'cancelled'; }).length,
           series: series,
           months: months,
-          statusCounts: ['new', 'preparing', 'ready', 'delivered'].reduce(function (acc, st) {
+          statusCounts: ['new', 'preparing', 'ready', 'delivered', 'cancelled'].reduce(function (acc, st) {
             acc[st] = db.orders.filter(function (o) { return o.type === 'order' && o.status === st; }).length;
             return acc;
           }, {})
         };
       }
-      var paid = db.orders.filter(function (o) { return o.type === 'order'; });
+      var paid = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled'; });
       var today = paid.filter(function (o) { return o.createdAt >= dayStart; });
       var month = paid.filter(function (o) { return o.createdAt >= monthStart; });
       var revenue = function (arr) { return arr.reduce(function (a, b) { return a + b.total; }, 0); };
 
-      // 14-day series
+      // 14-day series (IST business days)
       var series = [];
       for (var d = 13; d >= 0; d--) {
-        var s = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
-        var e = s.getTime() + 86400000;
-        var dayOrders = paid.filter(function (o) { return o.createdAt >= s.getTime() && o.createdAt < e; });
+        var dayUtc = Date.UTC(p.y, p.m, p.d - d);
+        var sMs = dayUtc - IST_OFFSET_MS;
+        var eMs = sMs + 86400000;
+        var dayOrders = paid.filter(function (o) { return o.createdAt >= sMs && o.createdAt < eMs; });
+        var dayDate = new Date(dayUtc);
         series.push({
-          date: s,
-          label: s.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-          short: s.getDate(),
+          date: dayDate,
+          label: dayDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+          short: dayDate.getUTCDate(),
           revenue: Math.round(revenue(dayOrders) * 100) / 100,
           orders: dayOrders.length
         });
       }
       var months = [];
       for (var m = 5; m >= 0; m--) {
-        var ms = new Date(now.getFullYear(), now.getMonth() - m, 1);
-        var me = new Date(now.getFullYear(), now.getMonth() - m + 1, 1);
-        var mo = paid.filter(function (o) { return o.createdAt >= ms.getTime() && o.createdAt < me.getTime(); });
+        var mStartUtc = Date.UTC(p.y, p.m - m, 1);
+        var mEndUtc = Date.UTC(p.y, p.m - m + 1, 1);
+        var ms = new Date(mStartUtc);
+        var sMs2 = mStartUtc - IST_OFFSET_MS;
+        var eMs2 = mEndUtc - IST_OFFSET_MS;
+        var mo = paid.filter(function (o) { return o.createdAt >= sMs2 && o.createdAt < eMs2; });
         var mRev = Math.round(revenue(mo) * 100) / 100;
         var mCount = mo.length;
-        var agg = (db.monthHistory || {})[ms.getFullYear() + '-' + (ms.getMonth() + 1)];
+        var agg = (db.monthHistory || {})[ms.toISOString().slice(0, 7)];
         if (!mCount && agg) { mRev = agg.revenue; mCount = agg.orders; }
         months.push({
-          label: ms.toLocaleDateString('en-IN', { month: 'short' }),
+          label: ms.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
           revenue: mRev,
           orders: mCount
         });
       }
 
       // compare with the same weekday last week — weekends otherwise distort the delta
-      var lwStart = dayStart - 7 * 86400000;
+      var lwDayUtc = Date.UTC(p.y, p.m, p.d - 7);
+      var lwStart = lwDayUtc - IST_OFFSET_MS;
       var lastWeek = revenue(paid.filter(function (o) { return o.createdAt >= lwStart && o.createdAt < lwStart + 86400000; }));
 
       return {
@@ -812,11 +1022,11 @@
         availableCount: db.items.filter(function (x) { return x.available; }).length,
         unavailableCount: db.items.filter(function (x) { return !x.available; }).length,
         lastWeekRevenue: lastWeek,
-        openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered'; }).length,
+        openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered' && o.status !== 'cancelled'; }).length,
         series: series,
         months: months,
-        statusCounts: ['new', 'preparing', 'ready', 'delivered'].reduce(function (acc, s) {
-          acc[s] = db.orders.filter(function (o) { return o.type === 'order' && o.status === s; }).length;
+        statusCounts: ['new', 'preparing', 'ready', 'delivered', 'cancelled'].reduce(function (acc, st) {
+          acc[st] = db.orders.filter(function (o) { return o.type === 'order' && o.status === st; }).length;
           return acc;
         }, {})
       };
@@ -832,10 +1042,16 @@
     notifications: function () { return read().notifications; },
 
     reset: function () {
+      if (isApiMode()) return Omni.refresh(true, true);
       memory = null;
       try { localStorage.removeItem(KEY); } catch (e) {}
       write(seed()); emit('menu', read().items); emit('orders', null);
+      return true;
     },
+    startOfToday: function (ms) { return dayStartMs(ms); },
+    openBillSince: function () { return Date.now() - OPEN_BILL_WINDOW; },
+    safeUrl: safeHttpUrl,
+    safeImageUrl: safeImageUrl,
 
     /* ---------- auth (demo) ----------
        Real deployment: POST /api/auth with the password; the server
@@ -862,9 +1078,12 @@
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ role: apiRole, password: password })
-        }).then(function () { return true; })
+        }, 1, 1).then(function () { return true; })
           .catch(function (err) {
-            if (err && err.status !== 401) console.error('auth', err);
+            if (err && err.status === 429) self._lastAuthError = 'Too many attempts. Try again in a few minutes.';
+            else if (err && err.status === 503) self._lastAuthError = 'Login is not configured on the server.';
+            else self._lastAuthError = '';
+            if (err && err.status !== 401 && err.status !== 429 && err.status !== 503) console.error('auth', err);
             return false;
           });
       }
@@ -874,17 +1093,31 @@
         return password === plain[role]; // non-secure-context fallback (file:// only)
       });
     },
+    authError: function () { return Omni._lastAuthError || ''; },
+    /** Server-checked session (API mode) or sessionStorage flag (demo mode). */
+    checkSession: function (role) {
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(Omni.session(role));
+      var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : 'staff';
+      return apiFetch('/api/auth?role=' + apiRole, { method: 'GET' }, 1, 1)
+        .then(function (res) { return !!(res && res.signedIn && res.role === apiRole); })
+        .catch(function () { return false; });
+    },
     session: function (role) {
+      if (TRANSPORT.mode === 'api') return false; // never trust client-side sessionStorage in API mode
       try { return sessionStorage.getItem('omni.session.' + role) === '1'; } catch (e) { return false; }
     },
     login: function (role) {
+      if (TRANSPORT.mode === 'api') return; // cookie is set by POST /api/auth
       try { sessionStorage.setItem('omni.session.' + role, '1'); } catch (e) {}
     },
     logout: function (role) {
       try { sessionStorage.removeItem('omni.session.' + role); } catch (e) {}
       if (TRANSPORT.mode === 'api') {
-        try { fetch(TRANSPORT.base + '/api/auth', { method: 'DELETE' }).catch(function () {}); } catch (e) {}
+        var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : (role === 'staff' ? 'staff' : '');
+        var url = '/api/auth' + (apiRole ? '?role=' + apiRole : '');
+        return apiFetch(url, { method: 'DELETE' }, 1, 1).catch(function () { return null; });
       }
+      return Promise.resolve();
     }
   };
 

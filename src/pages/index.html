@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -18,7 +18,7 @@
         <span class="brand-logo" id="brandLogo" aria-hidden="true"></span>
         <span class="h-brand__text">
           <span class="h-brand__name" id="brandName">Mid-Land Restaurant</span>
-          <span class="h-brand__sub" id="brandSub">Table <b>04</b></span>
+          <span class="h-brand__sub" id="brandSub">Scan the table QR to start</span>
         </span>
       </button>
 
@@ -118,14 +118,14 @@
 </button>
 
 <!-- cart sheet -->
-<div class="sheet" id="cartSheet" role="dialog" aria-modal="true" aria-labelledby="cartTitle">
+<div class="sheet" id="cartSheet" role="dialog" aria-modal="true" aria-labelledby="cartTitle" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
     <div class="sheet__head">
       <div>
         <h2 class="sheet__title" id="cartTitle">Your order</h2>
-        <div class="sheet__sub" id="cartSub">Table 04 · sent straight to the kitchen</div>
+        <div class="sheet__sub" id="cartSub">Sent straight to the kitchen</div>
       </div>
       <button class="sheet__close" data-close-sheet="cartSheet" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -137,14 +137,14 @@
 </div>
 
 <!-- bill sheet (live) -->
-<div class="sheet" id="billSheet" role="dialog" aria-modal="true" aria-labelledby="billTitle">
+<div class="sheet" id="billSheet" role="dialog" aria-modal="true" aria-labelledby="billTitle" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
     <div class="sheet__head">
       <div>
         <h2 class="sheet__title" id="billTitle">Your bill</h2>
-        <div class="sheet__sub" id="billSub">Live running total · Table 04</div>
+        <div class="sheet__sub" id="billSub">Live running total</div>
       </div>
       <button class="sheet__close" data-close-sheet="billSheet" aria-label="Close">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -156,7 +156,7 @@
 </div>
 
 <!-- food detail sheet (image expands out of the card) -->
-<div class="sheet sheet--item" id="itemSheet" role="dialog" aria-modal="true" aria-labelledby="itemName">
+<div class="sheet sheet--item" id="itemSheet" role="dialog" aria-modal="true" aria-labelledby="itemName" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>
@@ -172,7 +172,7 @@
 </div>
 
 <!-- about / find us sheet -->
-<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-labelledby="aboutTitle">
+<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-labelledby="aboutTitle" aria-hidden="true">
   <div class="sheet__scrim"></div>
   <div class="sheet__panel">
     <div class="sheet__grab"><i></i></div>

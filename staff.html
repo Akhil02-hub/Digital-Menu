@@ -1528,6 +1528,7 @@ html.has-depth .hero__body{will-change:transform}
               <div class="seg" id="orderSeg">
                 <button class="is-active" data-filter="active">Active</button>
                 <button data-filter="delivered">Delivered</button>
+                <button data-filter="cancelled">Cancelled</button>
                 <button data-filter="all">All</button>
               </div>
             </div>
@@ -2241,6 +2242,45 @@ window.TABLE_QR = {
   var KEY = 'omni.menu.v3';
   var OPEN_BILL_WINDOW = 4 * 60 * 60 * 1000;   // a table's open bill = orders from the last 4 hours
   var CUR = '\u20B9';
+  var IST_OFFSET_MS = 330 * 60 * 1000;         // Asia/Kolkata, no DST
+
+  /* ---------- business-day helpers (Asia/Kolkata) ---------- */
+  function istParts(ms) {
+    var d = new Date((ms == null ? Date.now() : ms) + IST_OFFSET_MS);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate() };
+  }
+  function dayKey(ms) {
+    var p = istParts(ms);
+    return p.y + '-' + ('0' + (p.m + 1)).slice(-2) + '-' + ('0' + p.d).slice(-2);
+  }
+  function dayStartMs(ms) {
+    var p = istParts(ms);
+    return Date.UTC(p.y, p.m, p.d) - IST_OFFSET_MS;
+  }
+  function monthKey(ms) {
+    var p = istParts(ms);
+    return p.y + '-' + ('0' + (p.m + 1)).slice(-2);
+  }
+  function safeHttpUrl(url) {
+    if (typeof url !== 'string') return '';
+    var raw = url.trim();
+    if (!raw) return '';
+    try {
+      var base = window.location && /^https?:/i.test(window.location.protocol) ? window.location.href : 'https://example.invalid/';
+      var u = new URL(raw, base);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      return u.href;
+    } catch (e) { return ''; }
+  }
+  function safeImageUrl(url) {
+    if (typeof url !== 'string') return '';
+    var raw = url.trim();
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return safeHttpUrl(raw);
+    if (/^data:image\/svg\+xml[;,]/i.test(raw)) return raw;
+    if (/^assets\//i.test(raw)) return raw;
+    return '';
+  }
 
   /* ---------- seed menu ---------- */
   /* Mid-Land Restaurant, Kodad — highway dine-in on the Hyderabad–Vijayawada road.
@@ -2300,16 +2340,44 @@ window.TABLE_QR = {
   // Menu prices are what the guest pays: 5 % GST is already inside them, so an
   // order total is simply the sum of the line prices. `taxPart()` recovers the
   // tax component for the owner's reports — it is never added on top again.
-  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://mid-land-menu.vercel.app/' };
+  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://omni-sitee.vercel.app/' };
   function taxPart(subtotal, rate) {
     var r = Number(rate == null ? SETTINGS.taxRate : rate) || 0;
     return Math.round((subtotal * r) / (100 + r));
   }
 
   /* ---------- storage ---------- */
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function defaultRestaurant() {
+    var r = clone(RESTAURANT);
+    return r;
+  }
+  function defaultSettings() {
+    var s = clone(SETTINGS);
+    return s;
+  }
+  function blankApiState() {
+    return {
+      monthHistory: {},
+      restaurant: defaultRestaurant(),
+      settings: defaultSettings(),
+      categories: [],
+      items: [],
+      tables: [],
+      orders: [],
+      notifications: [],
+      counter: 1
+    };
+  }
   var memory = null;
+  function isApiMode() { return TRANSPORT.mode === 'api'; }
   function read() {
     if (memory) return memory;
+    if (isApiMode()) {
+      // Never mix local demo history into the real API build.
+      memory = blankApiState();
+      return memory;
+    }
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) { memory = JSON.parse(raw); return memory; }
@@ -2320,7 +2388,9 @@ window.TABLE_QR = {
   }
   function write(db) {
     memory = db;
-    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    if (!isApiMode()) {
+      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    }
     emit('change', db);
   }
 
@@ -2422,7 +2492,7 @@ window.TABLE_QR = {
     for (var m = 5; m >= 3; m--) {
       var ms = new Date(today.getFullYear(), today.getMonth() - m, 1);
       var base = 505000 + (5 - m) * 27000 + Math.round(r() * 22000);
-      monthHistory[ms.getFullYear() + '-' + (ms.getMonth() + 1)] = {
+      monthHistory[ms.getFullYear() + '-' + ('0' + (ms.getMonth() + 1)).slice(-2)] = {
         revenue: base,
         orders: Math.round(base / (520 + r() * 90))
       };
@@ -2453,13 +2523,22 @@ window.TABLE_QR = {
 
   /* ---------- helpers ---------- */
   function money(n) {
-    var v = Math.round(Number(n) || 0);
-    return CUR + v.toLocaleString('en-IN');
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    var opts = Number.isInteger(v)
+      ? { maximumFractionDigits: 0 }
+      : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    return CUR + v.toLocaleString('en-IN', opts);
   }
   function itemImage(item) {
     if (!item) return '';
-    if (item.image) return item.image;
-    return (window.FOOD_IMAGES && window.FOOD_IMAGES[item.img]) || '';
+    if (item.image) {
+      var safe = safeImageUrl(item.image);
+      if (safe) return safe;
+    }
+    var img = (window.FOOD_IMAGES && item.img && window.FOOD_IMAGES[item.img]) || '';
+    if (img && /^data:image\/svg\+xml[;,]/i.test(img)) return img;
+    if (img && safeImageUrl(img)) return safeImageUrl(img);
+    return fallbackSVG();
   }
   function fallbackSVG() {
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(
@@ -2468,9 +2547,8 @@ window.TABLE_QR = {
   }
   function todayStats() {
     var db = read();
-    var start = new Date(); start.setHours(0, 0, 0, 0);
-    var s = start.getTime();
-    var todays = db.orders.filter(function (o) { return o.type === 'order' && o.createdAt >= s; });
+    var s = dayStartMs();
+    var todays = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled' && o.createdAt >= s; });
     var revenue = todays.reduce(function (a, o) { return a + o.total; }, 0);
     return { revenue: revenue, count: todays.length, orders: todays };
   }
@@ -2515,6 +2593,7 @@ window.TABLE_QR = {
   function mapApiItem(i) {
     var seed = SEED_ITEMS.filter(function (s) { return s.name === i.name; })[0];
     var rawCat = i.category_id != null ? i.category_id : i.category;
+    var image = safeImageUrl(i.image_url || i.image || '');
     return {
       id: i.id,
       name: i.name,
@@ -2522,7 +2601,7 @@ window.TABLE_QR = {
       price: Number(i.price) || 0,
       category: rawCat == null ? '' : String(rawCat),
       img: seed ? seed.img : i.img,
-      image: i.image_url || i.image || '',
+      image: image,
       veg: i.is_veg != null ? !!i.is_veg : (i.veg !== false),
       available: i.is_available != null ? !!i.is_available : (i.available !== false),
       water: i.is_water != null ? !!i.is_water : !!i.water,
@@ -2548,49 +2627,84 @@ window.TABLE_QR = {
     attempts: 3
   };
   var PENDING_KEY = 'omni.pending.v1';
+  var PENDING_MAX_ATTEMPTS = 5;
+  var PENDING_MAX_AGE = 12 * 60 * 60 * 1000;
+  var PENDING_MAX_ENTRIES = 20;
+  var flushInFlight = null;
+  var lastApiError = null;
+  var droppedPending = [];
 
   function uuid() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
     return 'k-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   }
+  function isRetryableError(err) {
+    if (!err) return true;
+    if (err.status === undefined || err.status === null) return true;
+    return err.status === 408 || err.status === 429 || err.status >= 500;
+  }
 
-  /** fetch with a hard timeout and exponential backoff on 429/5xx/network */
-  function apiFetch(path, options, attempt) {
+  /** fetch with a hard timeout and exponential backoff on 429/5xx/network.
+   *  Never silently switches the app to demo mode: in API mode the UI must
+   *  surface outages instead of showing fake seeded orders. */
+  function apiFetch(path, options, attempt, maxAttempts) {
     attempt = attempt || 1;
+    maxAttempts = maxAttempts || TRANSPORT.attempts;
     var ctrl = ('AbortController' in window) ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, TRANSPORT.timeout);
-    var opts = Object.assign({}, options);
+    var opts = Object.assign({ credentials: 'same-origin' }, options);
     if (ctrl) opts.signal = ctrl.signal;
 
     return fetch(TRANSPORT.base + path, opts).then(function (res) {
       clearTimeout(timer);
-      if (res.ok) return res.json();
+      if (res.ok) {
+        lastApiError = null;
+        return res.json().catch(function () { return null; });
+      }
       var retryable = res.status === 429 || res.status === 408 || res.status >= 500;
       var err = new Error('HTTP ' + res.status);
       err.status = res.status;
       err.retryable = retryable;
+      if (res.status === 401 && path.indexOf('/api/auth') !== 0) emit('unauthorized', path);
       throw err;
     }).catch(function (err) {
       clearTimeout(timer);
-      var canRetry = attempt < TRANSPORT.attempts && (err.retryable !== false);
+      lastApiError = err;
+      var canRetry = attempt < maxAttempts && err.retryable !== false && isRetryableError(err);
       if (!canRetry) throw err;
       var wait = 250 * Math.pow(2, attempt - 1) + Math.random() * 120;
       return new Promise(function (r) { setTimeout(r, wait); }).then(function () {
-        return apiFetch(path, options, attempt + 1);
+        return apiFetch(path, options, attempt + 1, maxAttempts);
       });
     });
   }
 
   function readPending() {
-    try { return JSON.parse(localStorage.getItem(PENDING_KEY) || '[]'); } catch (e) { return []; }
+    try {
+      var list = JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+      return Array.isArray(list) ? list : [];
+    } catch (e) { return []; }
   }
   function writePending(list) {
-    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-20))); } catch (e) {}
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-PENDING_MAX_ENTRIES))); } catch (e) {}
+  }
+  function pendingSlot(item) {
+    return String((item.payload && item.payload.table) || '') + '|' + String((item.payload && item.payload.type) || 'order');
   }
   function queuePending(payload, key) {
-    var list = readPending().filter(function (x) { return x.key !== key; });
-    list.push({ key: key, payload: payload, at: Date.now() });
+    var list = readPending();
+    var slot = pendingSlot({ payload: payload });
+    // A newer checkout for the same table/type supersedes older unsent ones.
+    list = list.filter(function (x) { return x.key !== key && pendingSlot(x) !== slot; });
+    list.push({ key: key, payload: payload, at: Date.now(), attempts: 0 });
     writePending(list);
+  }
+  function dropPendingItem(item, reason) {
+    writePending(readPending().filter(function (x) { return x.key !== item.key; }));
+    var dropped = { key: item.key, table: item.payload && item.payload.table, type: item.payload && item.payload.type, reason: reason, at: Date.now() };
+    droppedPending.push(dropped);
+    droppedPending = droppedPending.slice(-10);
+    emit('pendingDropped', dropped);
   }
 
   /* ---------- public API ---------- */
@@ -2615,6 +2729,38 @@ window.TABLE_QR = {
     saveItem: function (patch) {
       var db = read();
       var isNew = !patch.id;
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(patch.category)) || Number(patch.category) <= 0) {
+          return Promise.reject(new Error('Choose a menu category'));
+        }
+        var payload = {
+          name: String(patch.name || '').trim(),
+          description: patch.desc != null ? String(patch.desc) : '',
+          price: Number(patch.price),
+          categoryId: Number(patch.category),
+          imageUrl: patch.image ? String(patch.image).trim() : null,
+          isVeg: patch.veg !== false,
+          isAvailable: patch.available !== false,
+          tag: patch.tag ? String(patch.tag) : null
+        };
+        if (typeof patch.water !== 'undefined') payload.isWater = !!patch.water;
+        if (!isNew && !patch.tag) {
+          var current = db.items.filter(function (x) { return String(x.id) === String(patch.id); })[0];
+          if (current && current.tag) payload.tag = current.tag;
+        }
+        var opts;
+        if (isNew) {
+          opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
+        } else {
+          opts = { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: Number(patch.id) }, payload)) };
+        }
+        return apiFetch('/api/menu', opts, 1, isNew ? 1 : 2).then(function (res) {
+          return Omni.refresh(false).then(function () {
+            var saved = res && res.item ? mapApiItem(res.item) : null;
+            return Object.assign({}, patch, saved || {});
+          });
+        });
+      }
       if (!isNew) {
         db.items = db.items.map(function (x) { return String(x.id) === String(patch.id) ? Object.assign({}, x, patch) : x; });
       } else {
@@ -2622,60 +2768,59 @@ window.TABLE_QR = {
         db.items.push(patch);
       }
       write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api') {
-        var payload = {
-          name: patch.name,
-          description: patch.desc != null ? patch.desc : '',
-          price: Number(patch.price) || 0,
-          categoryId: Number(patch.category) || null,
-          imageUrl: patch.image ? patch.image : null,
-          isVeg: patch.veg !== false,
-          isAvailable: patch.available !== false,
-          tag: patch.tag || null
-        };
-        var opts;
-        if (isNew) {
-          opts = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) };
-        } else {
-          opts = { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.assign({ id: Number(patch.id) }, payload)) };
-        }
-        apiFetch('/api/menu', opts).then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('saveItem', err); Omni.refresh(false); });
-      }
       return patch;
     },
     deleteItem: function (id) {
       var db = read();
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(id))) return Promise.reject(new Error('Bad item id'));
+        return apiFetch('/api/menu?id=' + encodeURIComponent(id), { method: 'DELETE' }, 1, 2).then(function () {
+          return Omni.refresh(false);
+        });
+      }
       db.items = db.items.filter(function (x) { return String(x.id) !== String(id); });
       write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api' && Number.isFinite(Number(id))) {
-        apiFetch('/api/menu?id=' + encodeURIComponent(id), { method: 'DELETE' })
-          .then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('deleteItem', err); Omni.refresh(false); });
-      }
+      return true;
     },
     setAvailability: function (id, available) {
       var db = read();
-      db.items = db.items.map(function (x) { return String(x.id) === String(id) ? Object.assign({}, x, { available: !!available }) : x; });
-      write(db); emit('menu', db.items);
-      if (TRANSPORT.mode === 'api' && Number.isFinite(Number(id))) {
-        apiFetch('/api/menu', {
+      if (TRANSPORT.mode === 'api') {
+        if (!Number.isFinite(Number(id))) return Promise.reject(new Error('Bad item id'));
+        return apiFetch('/api/menu', {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: Number(id), isAvailable: !!available })
-        }).then(function () { return Omni.refresh(false); })
-          .catch(function (err) { console.error('setAvailability', err); Omni.refresh(false); });
+        }, 1, 2).then(function () { return Omni.refresh(false); });
       }
+      db.items = db.items.map(function (x) { return String(x.id) === String(id) ? Object.assign({}, x, { available: !!available }) : x; });
+      write(db); emit('menu', db.items);
+      return true;
     },
 
-    addTable: function (num) {
+    addTable: function (num, seats) {
       var db = read();
       var digits = String(num == null ? '' : num).replace(/\D/g, '');
       var n = Number(digits);
       if (!digits || !Number.isFinite(n) || n < 1 || n > 99) return null;
       var t = ('0' + n).slice(-2);
       if (db.tables.some(function (x) { return x.table === t; })) return null;
-      db.tables.push({ table: t, seats: 4 });
+      if (TRANSPORT.mode === 'api') {
+        return apiFetch('/api/tables', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ table: t, seats: Number(seats) || 4 })
+        }, 1, 1).then(function (res) {
+          var row = (res && res.table) || { table: t, seats: Number(seats) || 4 };
+          db.tables.push({ table: String(row.table), seats: Number(row.seats) || 4 });
+          db.tables.sort(function (a, b) { return a.table.localeCompare(b.table); });
+          write(db); emit('menu', db.items);
+          return t;
+        }).catch(function (err) {
+          if (err && err.status === 409) return null;
+          throw err;
+        });
+      }
+      db.tables.push({ table: t, seats: Number(seats) || 4 });
       db.tables.sort(function (a, b) { return a.table.localeCompare(b.table); });
       write(db); emit('menu', db.items);
       return t;
@@ -2685,9 +2830,12 @@ window.TABLE_QR = {
       return read().orders.slice().sort(function (a, b) { return b.createdAt - a.createdAt; });
     },
     ordersForTable: function (table, sinceMs) {
-      var since = sinceMs || 0;
+      var since = Number(sinceMs) || 0;
+      var t = String(table);
       return read().orders
-        .filter(function (o) { return o.table === table && o.type === 'order' && o.createdAt >= since; })
+        .filter(function (o) {
+          return String(o.table) === t && o.type === 'order' && o.status !== 'cancelled' && o.createdAt >= since;
+        })
         .sort(function (a, b) { return a.createdAt - b.createdAt; });
     },
     openRequests: function (table) {
@@ -2717,12 +2865,15 @@ window.TABLE_QR = {
           .sort(function (a, b) { return a.createdAt - b.createdAt; });
       };
       if (TRANSPORT.mode === 'api') {
-        return apiFetch('/api/orders?table=' + encodeURIComponent(t) + '&limit=' + (limit || 50))
-          .then(function (res) {
-            var rows = (res.orders || res.items || []).map(normalizeOrder).filter(Boolean);
-            tableCache[t] = rows;
-            return keep(rows);
-          });
+        // `since` is explicit so a visit that started before midnight keeps its
+        // earlier orders on the bill instead of resetting at the business day.
+        var url = '/api/orders?table=' + encodeURIComponent(t) + '&limit=' + (limit || 50) +
+          '&since=' + encodeURIComponent(Math.floor(since));
+        return apiFetch(url).then(function (res) {
+          var rows = (res.orders || res.items || []).map(normalizeOrder).filter(Boolean);
+          tableCache[t] = rows;
+          return keep(rows);
+        });
       }
       return Promise.resolve(keep(read().orders));
     },
@@ -2756,27 +2907,36 @@ window.TABLE_QR = {
     },
     setStatus: function (id, status) {
       var db = read();
+      if (TRANSPORT.mode === 'api') {
+        return apiFetch('/api/orders', {
+          method: 'PATCH',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: id, status: status })
+        }, 1, 2).then(function (res) {
+          var updated = res && res.order ? normalizeOrder(res.order) : null;
+          if (updated) {
+            db.orders = db.orders.map(function (o) { return String(o.id) === String(updated.id) ? updated : o; });
+            write(db); emit('orders', updated);
+          }
+          return updated;
+        });
+      }
       var target = null;
       db.orders = db.orders.map(function (o) {
         if (String(o.id) !== String(id)) return o;
-        target = Object.assign({}, o, { status: status, deliveredAt: status === 'delivered' ? Date.now() : o.deliveredAt });
+        target = Object.assign({}, o, {
+          status: status,
+          deliveredAt: status === 'delivered' ? Date.now() : (status === 'cancelled' ? o.deliveredAt : null)
+        });
         return target;
       });
+      if (!target) return null;
       write(db); emit('orders', target);
-      if (TRANSPORT.mode === 'api' && target) {
-        var body = { id: target.id, status: status };
-        apiFetch('/api/orders', {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(body)
-        }).then(function () { return Omni.refresh(true, false); })
-          .catch(function (err) { console.error('setStatus', err); Omni.refresh(true, false); });
-      }
       return target;
     },
     requestWater: function (table) {
       var w = Omni.waterItem() || {};
-      var payload = { table: table, type: 'water', items: [{ itemId: w.id, name: 'Chilled Water Bottle', price: w.price || 20, qty: 1 }] };
+      var payload = { table: table, type: 'water', items: [{ itemId: w.id, name: w.name || 'Chilled Water Bottle', price: w.price || 20, qty: 1 }] };
       if (TRANSPORT.mode === 'api') return Omni.submitOrder(payload);
       return Omni.createOrder(payload);
     },
@@ -2798,12 +2958,18 @@ window.TABLE_QR = {
           headers: { 'content-type': 'application/json', 'idempotency-key': key },
           body: JSON.stringify(body)
         }).then(function (res) {
-          Omni.flushPending();
+          // The guest has moved on to this order; older unsent checkouts for the
+          // same table/type are stale and must not be replayed on top of it.
+          var slot = pendingSlot({ payload: body });
+          var stale = readPending().filter(function (x) { return x.key !== key && pendingSlot(x) === slot; });
+          stale.forEach(function (x) { dropPendingItem(x, 'superseded'); });
+          writePending(readPending().filter(function (x) { return x.key !== key; }));
           return res.order;
         }).catch(function (err) {
           // Only queue transport/5xx failures; validation errors (4xx) won't succeed on retry.
-          if (err && (err.status === undefined || err.status === 408 || err.status === 429 || err.status >= 500)) {
+          if (isRetryableError(err)) {
             queuePending(body, key);
+            err.queued = true;
           }
           throw err;
         });
@@ -2821,27 +2987,62 @@ window.TABLE_QR = {
       });
     },
 
-    /** Retry anything that failed while the guest was offline. */
+    /** Retry anything that failed while the guest was offline.
+       * Each entry gets a bounded number of real attempts; non-retryable 4xx
+       * responses drop immediately and every dropped checkout is surfaced via
+       * the `pendingDropped` event so the guest is never left guessing. */
     flushPending: function () {
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(0);
+      if (flushInFlight) return flushInFlight;
+
+      var now = Date.now();
+      var stored = readPending();
+      var expired = stored.filter(function (x) { return !x.at || now - x.at > PENDING_MAX_AGE; });
+      var exhausted = stored.filter(function (x) {
+        return expired.indexOf(x) === -1 && (x.attempts || 0) >= PENDING_MAX_ATTEMPTS;
+      });
+      expired.forEach(function (x) { dropPendingItem(x, 'expired'); });
+      exhausted.forEach(function (x) { dropPendingItem(x, 'attempts'); });
       var list = readPending();
-      if (!list.length || TRANSPORT.mode !== 'api') return Promise.resolve(0);
+      if (!list.length) return Promise.resolve(0);
+
       var sent = 0;
-      var chain = Promise.resolve();
-      list.forEach(function (item) {
-        chain = chain.then(function () {
+      flushInFlight = list.reduce(function (chain, item) {
+        return chain.then(function () {
           return apiFetch('/api/orders', {
             method: 'POST',
             headers: { 'content-type': 'application/json', 'idempotency-key': item.key },
             body: JSON.stringify(item.payload)
-          }).then(function () {
+          }, 1, 1).then(function () {
             sent++;
             writePending(readPending().filter(function (x) { return x.key !== item.key; }));
-          }).catch(function () {});
+          }).catch(function (err) {
+            if (!isRetryableError(err)) {
+              dropPendingItem(item, 'rejected');
+              return;
+            }
+            var attempts = (item.attempts || 0) + 1;
+            if (attempts >= PENDING_MAX_ATTEMPTS) {
+              dropPendingItem(item, 'attempts');
+            } else {
+              writePending(readPending().map(function (x) {
+                return x.key === item.key ? Object.assign({}, x, { attempts: attempts }) : x;
+              }));
+            }
+          });
         });
+      }, Promise.resolve()).then(function () {
+        flushInFlight = null;
+        return sent;
+      }, function (err) {
+        flushInFlight = null;
+        throw err;
       });
-      return chain.then(function () { return sent; });
+      return flushInFlight;
     },
     pendingCount: function () { return readPending().length; },
+    droppedPending: function () { return droppedPending.slice(); },
+    lastError: function () { return lastApiError; },
     mode: function () { return TRANSPORT.mode; },
 
     /* ---------- server refresh (production API mode) ----------
@@ -2849,9 +3050,13 @@ window.TABLE_QR = {
        latest menu / orders / stats from /api and emits the usual events so the
        pages re-render through their existing listeners. */
     refresh: function (includeOrders, includeStats) {
-      if (TRANSPORT.mode !== 'api') return Promise.resolve();
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(true);
       var db = read();
+      var failed = false;
+      var loadedMenu = false;
+      var loadedOrders = false;
       var jobs = [];
+
       jobs.push(apiFetch('/api/menu').then(function (res) {
         if (res && Array.isArray(res.categories)) {
           db.categories = res.categories.map(function (c) {
@@ -2861,24 +3066,63 @@ window.TABLE_QR = {
         if (res && Array.isArray(res.items)) {
           db.items = res.items.map(mapApiItem);
         }
-        write(db);
-        emit('menu', db.items);
+        if (res && res.restaurant) {
+          var r = res.restaurant;
+          db.restaurant = Object.assign(defaultRestaurant(), db.restaurant || {});
+          if (r.name) db.restaurant.name = r.name;
+          if (r.tagline != null) db.restaurant.tagline = r.tagline;
+          if (r.logoUrl) db.restaurant.logoUrl = safeImageUrl(r.logoUrl);
+          if (r.menuBaseUrl) db.restaurant.menuBaseUrl = r.menuBaseUrl;
+        }
+        if (res && res.settings) {
+          var nextSettings = Object.assign(defaultSettings(), db.settings || {});
+          if (res.settings.taxRate != null) nextSettings.taxRate = Number(res.settings.taxRate);
+          if (typeof res.settings.taxInclusive === 'boolean') nextSettings.taxInclusive = res.settings.taxInclusive;
+          if (res.settings.menuBaseUrl) nextSettings.menuBaseUrl = res.settings.menuBaseUrl;
+          if (res.settings.currency) nextSettings.currency = res.settings.currency;
+          db.settings = nextSettings;
+        }
+        loadedMenu = true;
+      }).catch(function (err) {
+        failed = true;
+        console.error('refresh menu', err && err.message ? err.message : err);
       }));
+
+      if (includeOrders || includeStats) {
+        jobs.push(apiFetch('/api/tables').then(function (res) {
+          if (res && Array.isArray(res.tables)) {
+            db.tables = res.tables.map(function (t) {
+              return { table: String(t.table), seats: Number(t.seats) || 4 };
+            }).sort(function (a, b) { return a.table.localeCompare(b.table); });
+          }
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh tables', err && err.message ? err.message : err);
+        }));
+      }
       if (includeOrders) {
         jobs.push(apiFetch('/api/orders?limit=200').then(function (res) {
           db.orders = (res && res.orders ? res.orders : []).map(normalizeOrder).filter(Boolean);
-          write(db);
-          emit('orders', null);
+          loadedOrders = true;
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh orders', err && err.message ? err.message : err);
         }));
       }
       if (includeStats) {
         jobs.push(apiFetch('/api/stats').then(function (res) {
           apiStats = res;
-          write(db);
+        }).catch(function (err) {
+          failed = true;
+          console.error('refresh stats', err && err.message ? err.message : err);
         }));
       }
-      return Promise.all(jobs).catch(function (err) {
-        console.error('refresh', err);
+
+      return Promise.all(jobs).then(function () {
+        write(db);
+        if (loadedMenu) emit('menu', db.items);
+        if (loadedOrders) emit('orders', null);
+        return !failed;
       });
     },
 
@@ -2886,13 +3130,11 @@ window.TABLE_QR = {
     stats: function () {
       var db = read();
       var now = new Date();
-      var dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-      var monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+      var p = istParts(now.getTime());
+      var dayStart = Date.UTC(p.y, p.m, p.d) - IST_OFFSET_MS;
+      var monthStart = Date.UTC(p.y, p.m, 1) - IST_OFFSET_MS;
       if (TRANSPORT.mode === 'api' && apiStats && apiStats.today) {
         var s = apiStats;
-        var dayKey = function (d) {
-          return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
-        };
         var dailyMap = {};
         (s.daily || []).forEach(function (d) {
           var k = String(d.day || '').slice(0, 10);
@@ -2900,12 +3142,12 @@ window.TABLE_QR = {
         });
         var series = [];
         for (var di = 13; di >= 0; di--) {
-          var dd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - di);
-          var hit = dailyMap[dayKey(dd)] || { revenue: 0, orders: 0 };
+          var dd = new Date(Date.UTC(p.y, p.m, p.d - di));
+          var hit = dailyMap[dd.toISOString().slice(0, 10)] || { revenue: 0, orders: 0 };
           series.push({
             date: dd,
-            label: dd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-            short: dd.getDate(),
+            label: dd.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+            short: dd.getUTCDate(),
             revenue: Math.round(hit.revenue * 100) / 100,
             orders: hit.orders
           });
@@ -2917,11 +3159,11 @@ window.TABLE_QR = {
         });
         var months = [];
         for (var mi = 5; mi >= 0; mi--) {
-          var md = new Date(now.getFullYear(), now.getMonth() - mi, 1);
-          var mk = md.getFullYear() + '-' + ('0' + (md.getMonth() + 1)).slice(-2);
+          var md = new Date(Date.UTC(p.y, p.m - mi, 1));
+          var mk = md.toISOString().slice(0, 7);
           var mh = monthMap[mk] || { revenue: 0, orders: 0 };
           months.push({
-            label: md.toLocaleDateString('en-IN', { month: 'short' }),
+            label: md.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
             revenue: Math.round(mh.revenue * 100) / 100,
             orders: mh.orders
           });
@@ -2930,9 +3172,9 @@ window.TABLE_QR = {
         var apiTodayOrders = Number(s.today.orders) || 0;
         var apiMonthRev = Number((s.month || {}).revenue) || 0;
         var apiMonthOrders = Number((s.month || {}).orders) || 0;
-        var menuTotal = s.menu ? Number(s.menu.total) || db.items.length : db.items.length;
-        var menuAvail = s.menu ? Number(s.menu.available) || 0 : db.items.filter(function (x) { return x.available; }).length;
-        var lastWeekRev = series.length >= 8 ? series[7].revenue : 0;
+        var menuTotal = s.menu && s.menu.total != null ? Number(s.menu.total) || 0 : db.items.length;
+        var menuAvail = s.menu && s.menu.available != null ? Number(s.menu.available) || 0 : db.items.filter(function (x) { return x.available; }).length;
+        var lastWeekRev = series[6] ? series[6].revenue : 0; // 7 days ago
         return {
           todayRevenue: apiTodayRev,
           todayOrders: apiTodayOrders,
@@ -2946,49 +3188,55 @@ window.TABLE_QR = {
           openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered' && o.status !== 'cancelled'; }).length,
           series: series,
           months: months,
-          statusCounts: ['new', 'preparing', 'ready', 'delivered'].reduce(function (acc, st) {
+          statusCounts: ['new', 'preparing', 'ready', 'delivered', 'cancelled'].reduce(function (acc, st) {
             acc[st] = db.orders.filter(function (o) { return o.type === 'order' && o.status === st; }).length;
             return acc;
           }, {})
         };
       }
-      var paid = db.orders.filter(function (o) { return o.type === 'order'; });
+      var paid = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled'; });
       var today = paid.filter(function (o) { return o.createdAt >= dayStart; });
       var month = paid.filter(function (o) { return o.createdAt >= monthStart; });
       var revenue = function (arr) { return arr.reduce(function (a, b) { return a + b.total; }, 0); };
 
-      // 14-day series
+      // 14-day series (IST business days)
       var series = [];
       for (var d = 13; d >= 0; d--) {
-        var s = new Date(now.getFullYear(), now.getMonth(), now.getDate() - d);
-        var e = s.getTime() + 86400000;
-        var dayOrders = paid.filter(function (o) { return o.createdAt >= s.getTime() && o.createdAt < e; });
+        var dayUtc = Date.UTC(p.y, p.m, p.d - d);
+        var sMs = dayUtc - IST_OFFSET_MS;
+        var eMs = sMs + 86400000;
+        var dayOrders = paid.filter(function (o) { return o.createdAt >= sMs && o.createdAt < eMs; });
+        var dayDate = new Date(dayUtc);
         series.push({
-          date: s,
-          label: s.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
-          short: s.getDate(),
+          date: dayDate,
+          label: dayDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
+          short: dayDate.getUTCDate(),
           revenue: Math.round(revenue(dayOrders) * 100) / 100,
           orders: dayOrders.length
         });
       }
       var months = [];
       for (var m = 5; m >= 0; m--) {
-        var ms = new Date(now.getFullYear(), now.getMonth() - m, 1);
-        var me = new Date(now.getFullYear(), now.getMonth() - m + 1, 1);
-        var mo = paid.filter(function (o) { return o.createdAt >= ms.getTime() && o.createdAt < me.getTime(); });
+        var mStartUtc = Date.UTC(p.y, p.m - m, 1);
+        var mEndUtc = Date.UTC(p.y, p.m - m + 1, 1);
+        var ms = new Date(mStartUtc);
+        var sMs2 = mStartUtc - IST_OFFSET_MS;
+        var eMs2 = mEndUtc - IST_OFFSET_MS;
+        var mo = paid.filter(function (o) { return o.createdAt >= sMs2 && o.createdAt < eMs2; });
         var mRev = Math.round(revenue(mo) * 100) / 100;
         var mCount = mo.length;
-        var agg = (db.monthHistory || {})[ms.getFullYear() + '-' + (ms.getMonth() + 1)];
+        var agg = (db.monthHistory || {})[ms.toISOString().slice(0, 7)];
         if (!mCount && agg) { mRev = agg.revenue; mCount = agg.orders; }
         months.push({
-          label: ms.toLocaleDateString('en-IN', { month: 'short' }),
+          label: ms.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
           revenue: mRev,
           orders: mCount
         });
       }
 
       // compare with the same weekday last week — weekends otherwise distort the delta
-      var lwStart = dayStart - 7 * 86400000;
+      var lwDayUtc = Date.UTC(p.y, p.m, p.d - 7);
+      var lwStart = lwDayUtc - IST_OFFSET_MS;
       var lastWeek = revenue(paid.filter(function (o) { return o.createdAt >= lwStart && o.createdAt < lwStart + 86400000; }));
 
       return {
@@ -3001,11 +3249,11 @@ window.TABLE_QR = {
         availableCount: db.items.filter(function (x) { return x.available; }).length,
         unavailableCount: db.items.filter(function (x) { return !x.available; }).length,
         lastWeekRevenue: lastWeek,
-        openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered'; }).length,
+        openOrders: db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'delivered' && o.status !== 'cancelled'; }).length,
         series: series,
         months: months,
-        statusCounts: ['new', 'preparing', 'ready', 'delivered'].reduce(function (acc, s) {
-          acc[s] = db.orders.filter(function (o) { return o.type === 'order' && o.status === s; }).length;
+        statusCounts: ['new', 'preparing', 'ready', 'delivered', 'cancelled'].reduce(function (acc, st) {
+          acc[st] = db.orders.filter(function (o) { return o.type === 'order' && o.status === st; }).length;
           return acc;
         }, {})
       };
@@ -3021,10 +3269,16 @@ window.TABLE_QR = {
     notifications: function () { return read().notifications; },
 
     reset: function () {
+      if (isApiMode()) return Omni.refresh(true, true);
       memory = null;
       try { localStorage.removeItem(KEY); } catch (e) {}
       write(seed()); emit('menu', read().items); emit('orders', null);
+      return true;
     },
+    startOfToday: function (ms) { return dayStartMs(ms); },
+    openBillSince: function () { return Date.now() - OPEN_BILL_WINDOW; },
+    safeUrl: safeHttpUrl,
+    safeImageUrl: safeImageUrl,
 
     /* ---------- auth (demo) ----------
        Real deployment: POST /api/auth with the password; the server
@@ -3051,9 +3305,12 @@ window.TABLE_QR = {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ role: apiRole, password: password })
-        }).then(function () { return true; })
+        }, 1, 1).then(function () { return true; })
           .catch(function (err) {
-            if (err && err.status !== 401) console.error('auth', err);
+            if (err && err.status === 429) self._lastAuthError = 'Too many attempts. Try again in a few minutes.';
+            else if (err && err.status === 503) self._lastAuthError = 'Login is not configured on the server.';
+            else self._lastAuthError = '';
+            if (err && err.status !== 401 && err.status !== 429 && err.status !== 503) console.error('auth', err);
             return false;
           });
       }
@@ -3063,17 +3320,31 @@ window.TABLE_QR = {
         return password === plain[role]; // non-secure-context fallback (file:// only)
       });
     },
+    authError: function () { return Omni._lastAuthError || ''; },
+    /** Server-checked session (API mode) or sessionStorage flag (demo mode). */
+    checkSession: function (role) {
+      if (TRANSPORT.mode !== 'api') return Promise.resolve(Omni.session(role));
+      var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : 'staff';
+      return apiFetch('/api/auth?role=' + apiRole, { method: 'GET' }, 1, 1)
+        .then(function (res) { return !!(res && res.signedIn && res.role === apiRole); })
+        .catch(function () { return false; });
+    },
     session: function (role) {
+      if (TRANSPORT.mode === 'api') return false; // never trust client-side sessionStorage in API mode
       try { return sessionStorage.getItem('omni.session.' + role) === '1'; } catch (e) { return false; }
     },
     login: function (role) {
+      if (TRANSPORT.mode === 'api') return; // cookie is set by POST /api/auth
       try { sessionStorage.setItem('omni.session.' + role, '1'); } catch (e) {}
     },
     logout: function (role) {
       try { sessionStorage.removeItem('omni.session.' + role); } catch (e) {}
       if (TRANSPORT.mode === 'api') {
-        try { fetch(TRANSPORT.base + '/api/auth', { method: 'DELETE' }).catch(function () {}); } catch (e) {}
+        var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : (role === 'staff' ? 'staff' : '');
+        var url = '/api/auth' + (apiRole ? '?role=' + apiRole : '');
+        return apiFetch(url, { method: 'DELETE' }, 1, 1).catch(function () { return null; });
       }
+      return Promise.resolve();
     }
   };
 
@@ -3145,7 +3416,15 @@ window.TABLE_QR = {
   function fmtTime(ts) {
     return new Date(ts).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   }
-  var STATUS_LABEL = { new: 'New', preparing: 'Preparing', ready: 'Ready', delivered: 'Delivered' };
+  var STATUS_LABEL = { new: 'New', preparing: 'Preparing', ready: 'Ready', delivered: 'Delivered', cancelled: 'Cancelled' };
+  function errText(err) {
+    if (err && err.status === 401) return 'Session expired — sign in again.';
+    if (err && err.status === 403) return 'You do not have permission to do that.';
+    if (err && err.status === 409) return err.message === 'invalid status transition'
+      ? 'That status change is not allowed.' : 'That already exists.';
+    if (err && err.status === 400) return 'Please check the details and try again.';
+    return 'Could not save — check your connection and try again.';
+  }
 
   function toast(msg, kind) {
     var stack = $('#toasts');
@@ -3158,16 +3437,17 @@ window.TABLE_QR = {
   }
 
   /* ---------- auth ---------- */
-  function bootAuth() {
-    if (Omni.session('staff')) return showApp();
+  var loginBound = false;
+  var appStarted = false;
+  function showLogin() {
     $('#authScreen').style.display = '';
     $('#app').style.display = 'none';
-
+    if (loginBound) return;
+    loginBound = true;
     $('#pwToggle').addEventListener('click', function () {
       var pw = $('#pw');
       pw.type = pw.type === 'password' ? 'text' : 'password';
     });
-
     $('#loginForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var pw = $('#pw').value;
@@ -3178,6 +3458,8 @@ window.TABLE_QR = {
           showApp();
         } else {
           var err = $('#loginError');
+          var msg = Omni.authError && Omni.authError();
+          if (msg) { var span = err.querySelector('span'); if (span) span.textContent = msg; }
           err.classList.remove('is-on');
           void err.offsetWidth;
           err.classList.add('is-on');
@@ -3186,21 +3468,41 @@ window.TABLE_QR = {
       });
     });
   }
+  function bootAuth() {
+    $('#authScreen').style.display = 'none';
+    $('#app').style.display = 'none';
+    Omni.checkSession('staff').then(function (ok) {
+      if (ok) showApp();
+      else showLogin();
+    });
+  }
   function logout() {
-    Omni.logout('staff');
-    location.reload();
+    Promise.resolve(Omni.logout('staff')).then(function () { location.reload(); });
+  }
+
+  var refreshFailing = false;
+  function handleRefreshResult(ok) {
+    if (ok) { refreshFailing = false; return; }
+    var err = Omni.lastError && Omni.lastError();
+    if (err && err.status === 401) { showLogin(); return; }
+    // Refresh failing while the session is valid: keep showing the last loaded
+    // data, but tell staff the board may be stale instead of failing silently.
+    if (!refreshFailing) {
+      refreshFailing = true;
+      toast('Connection problem — the board may be out of date.', 'info');
+    }
   }
 
   function showApp() {
     $('#authScreen').style.display = 'none';
     $('#app').style.display = 'grid';
+    if (appStarted) { renderAll(); return; }
+    appStarted = true;
     bindShell();
     renderAll();
-    if (Omni.mode() === 'api') Omni.refresh(true, false);
-    setInterval(function () {
-      if (Omni.mode() === 'api') Omni.refresh(true, false);
-      renderOrders(); renderFeed();
-    }, 10000);
+    if (Omni.mode() === 'api') {
+      Omni.refresh(true, false).then(handleRefreshResult);
+    }
   }
 
   /* ---------- shell ---------- */
@@ -3240,18 +3542,26 @@ window.TABLE_QR = {
     document.addEventListener('click', function (e) {
       var btn = e.target.closest('[data-act]');
       if (!btn) return;
+      if (btn.disabled) return;
       var id = btn.getAttribute('data-id');
       var act = btn.getAttribute('data-act');
       var o = Omni.orders().filter(function (x) { return x.id === id; })[0];
       if (!o) return;
-      Omni.setStatus(id, act);
-      toast((o.type === 'bill' ? 'Bill settled' : o.type === 'water' ? 'Water delivered' : STATUS_LABEL[act]) + ' · ' + o.code + ' · Table ' + o.table, 'success');
-      Omni.pushNotification({
-        title: o.code + ' ' + (act === 'delivered' ? 'completed' : 'moved to ' + STATUS_LABEL[act]),
-        msg: 'Table ' + o.table + ' · updated by floor staff',
-        topic: 'waiters'
+      btn.disabled = true;
+      Promise.resolve().then(function () { return Omni.setStatus(id, act); }).then(function (updated) {
+        if (!updated) { renderAll(); return; }
+        var label = act === 'cancelled' ? 'Cancelled' : act === 'delivered' && o.type === 'bill' ? 'Bill settled' : act === 'delivered' && o.type === 'water' ? 'Water delivered' : STATUS_LABEL[act];
+        toast(label + ' · ' + o.code + ' · Table ' + o.table, 'success');
+        Omni.pushNotification({
+          title: o.code + ' ' + (act === 'delivered' ? 'completed' : act === 'cancelled' ? 'cancelled' : 'moved to ' + STATUS_LABEL[act]),
+          msg: 'Table ' + o.table + ' · updated by floor staff',
+          topic: 'waiters'
+        });
+        renderAll();
+      }).catch(function (err) {
+        toast(errText(err), 'info');
+        renderAll();
       });
-      renderAll();
     });
 
     // menu actions
@@ -3263,10 +3573,15 @@ window.TABLE_QR = {
       if (del) {
         var id = del.getAttribute('data-del');
         if (confirmDelete === id) {
-          Omni.deleteItem(id);
-          confirmDelete = null;
-          toast('Item removed from the menu', 'success');
-          renderMenu();
+          Promise.resolve().then(function () { return Omni.deleteItem(id); }).then(function () {
+            confirmDelete = null;
+            toast('Item removed from the menu', 'success');
+            renderMenu();
+          }).catch(function (err) {
+            confirmDelete = null;
+            toast(errText(err), 'info');
+            renderMenu();
+          });
         } else {
           confirmDelete = id;
           renderMenu();
@@ -3278,10 +3593,16 @@ window.TABLE_QR = {
       var sw = e.target.closest('[data-availability]');
       if (!sw) return;
       var id = sw.getAttribute('data-availability');
-      Omni.setAvailability(id, sw.checked);
+      var want = sw.checked;
       var it = Omni.item(id);
-      toast(it.name + (sw.checked ? ' is available' : ' marked unavailable'), sw.checked ? 'success' : 'info');
-      renderMenu();
+      sw.disabled = true;
+      Promise.resolve().then(function () { return Omni.setAvailability(id, want); }).then(function () {
+        toast((it ? it.name : 'Item') + (want ? ' is available' : ' marked unavailable'), want ? 'success' : 'info');
+        renderMenu();
+      }).catch(function (err) {
+        toast(errText(err), 'info');
+        renderMenu();
+      });
     });
 
     // qr actions
@@ -3298,19 +3619,41 @@ window.TABLE_QR = {
     $('#tableForm').addEventListener('submit', function (e) {
       e.preventDefault();
       var n = $('#fTable').value;
-      var t = Omni.addTable(n);
-      if (!t) { toast('Table ' + n + ' already exists', 'info'); return; }
-      closeModal('tableModal');
-      $('#fTable').value = '';
-      toast('QR code created for Table ' + t, 'success');
-      renderQr();
+      var btn = e.target.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      Promise.resolve().then(function () { return Omni.addTable(n, 4); }).then(function (t) {
+        if (btn) btn.disabled = false;
+        if (!t) { toast('Table ' + n + ' already exists or is invalid', 'info'); return; }
+        closeModal('tableModal');
+        $('#fTable').value = '';
+        toast('QR code created for Table ' + t, 'success');
+        renderQr();
+      }).catch(function (err) {
+        if (btn) btn.disabled = false;
+        toast(errText(err), 'info');
+      });
     });
 
-    // settings
-    $('#resetBtn').addEventListener('click', function () {
-      Omni.reset();
-      toast('Demo data reset', 'success');
-      renderAll();
+    // settings — demo reset only exists in the local demo build
+    var resetBtn = $('#resetBtn');
+    if (resetBtn) {
+      if (Omni.mode() === 'api') {
+        var demoCard = resetBtn.closest('.card');
+        if (demoCard) demoCard.style.display = 'none';
+        else resetBtn.style.display = 'none';
+      } else {
+        resetBtn.addEventListener('click', function () {
+          Omni.reset();
+          toast('Demo data reset', 'success');
+          renderAll();
+        });
+      }
+    }
+    Omni.on('unauthorized', function () {
+      if ($('#app').style.display !== 'none') {
+        showLogin();
+        toast('Session expired — sign in again.', 'info');
+      }
     });
 
     // modals
@@ -3374,37 +3717,36 @@ window.TABLE_QR = {
 
   /* ---------- order cards ---------- */
   function orderCard(o) {
-    var cls = o.type === 'order' ? o.status : (o.type === 'bill' ? 'bill' : 'water');
-    var badge = o.type === 'bill'
-      ? '<span class="badge badge--bill"><i></i>Bill request</span>'
-      : o.type === 'water'
-        ? '<span class="badge badge--water"><i></i>Water request</span>'
-        : '<span class="badge badge--' + o.status + '"><i></i>' + STATUS_LABEL[o.status] + '</span>';
+    var cls = o.type === 'order' ? esc(o.status) : (o.type === 'bill' ? 'bill' : 'water');
+    var bad = o.type !== 'order' ? (o.type === 'bill' ? 'bill' : 'water') : (o.status === 'cancelled' ? 'cancelled' : o.status);
+    var badgeText = o.type === 'bill' ? 'Bill request' : o.type === 'water' ? 'Water request' : (STATUS_LABEL[o.status] || esc(o.status));
+    var badge = '<span class="badge badge--' + esc(bad) + '"><i></i>' + badgeText + '</span>';
 
     var oItems = o.items || [];
     var items = '';
     if (oItems.length) {
       items = '<ul class="order-items">' + oItems.map(function (l) {
-        return '<li><span><span class="qty">' + l.qty + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
+        return '<li><span><span class="qty">' + esc(l.qty) + '×</span><span class="name">' + esc(l.name) + '</span></span>' +
           '<span class="line-total">' + Omni.money(l.price * l.qty) + '</span></li>';
       }).join('') + '</ul>';
     } else {
-      var t = Omni.ordersForTable(o.table, new Date().setHours(0, 0, 0, 0));
-      var tot = t.reduce(function (a, b) { return a + b.total; }, 0);
+      var t = Omni.ordersForTable(o.table, Omni.openBillSince());
       items = '<div class="order-items" style="display:block">' +
         '<div style="font-size:12.5px;color:var(--muted)">Guest asked for the bill · ' + t.length + ' order' + (t.length === 1 ? '' : 's') + ' on this table</div></div>';
     }
 
     var actions = '';
-    if (o.status !== 'delivered') {
+    if (o.status === 'cancelled') {
+      actions += '<span class="badge badge--cancelled"><i></i>Cancelled</span>';
+    } else if (o.status !== 'delivered') {
       if (o.type === 'order') {
-        if (o.status === 'new') actions += '<button class="btn btn--sm" data-act="preparing" data-id="' + o.id + '">' + ic('play', 13) + 'Start preparing</button>';
-        if (o.status === 'preparing') actions += '<button class="btn btn--sm" data-act="ready" data-id="' + o.id + '">Mark ready</button>';
-        if (o.status === 'ready') actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">' + ic('check', 13) + 'Delivered</button>';
+        if (o.status === 'new') actions += '<button class="btn btn--sm" data-act="preparing" data-id="' + esc(o.id) + '">' + ic('play', 13) + 'Start preparing</button>';
+        if (o.status === 'preparing') actions += '<button class="btn btn--sm" data-act="ready" data-id="' + esc(o.id) + '">Mark ready</button>';
+        if (o.status === 'ready') actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">' + ic('check', 13) + 'Delivered</button>';
       } else if (o.type === 'water') {
-        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">' + ic('check', 13) + 'Water delivered</button>';
+        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">' + ic('check', 13) + 'Water delivered</button>';
       } else {
-        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + o.id + '">' + ic('check', 13) + 'Settle bill</button>';
+        actions += '<button class="btn btn--sm" data-act="delivered" data-id="' + esc(o.id) + '">' + ic('check', 13) + 'Settle bill</button>';
       }
     } else {
       actions += '<span class="badge badge--delivered"><i></i>Done</span>';
@@ -3412,8 +3754,8 @@ window.TABLE_QR = {
 
     return '<article class="order-card order-card--' + cls + '">' +
       '<div class="order-card__top">' +
-        '<div><div class="order-no">' + o.code + '</div>' +
-          '<span class="order-table">' + ic('pin', 12) + 'Table ' + o.table + '</span></div>' +
+        '<div><div class="order-no">' + esc(o.code) + '</div>' +
+          '<span class="order-table">' + ic('pin', 12) + 'Table ' + esc(o.table) + '</span></div>' +
         '<div style="text-align:right"><div class="order-time">' + timeAgo(o.createdAt) + '<br>' + fmtTime(o.createdAt) + '</div>' +
         '<div style="margin-top:6px">' + badge + '</div></div>' +
       '</div>' +
@@ -3426,27 +3768,29 @@ window.TABLE_QR = {
     '</article>';
   }
   function billFor(table) {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
-    return Omni.ordersForTable(table, start.getTime()).reduce(function (a, b) { return a + b.total; }, 0);
+    return Omni.ordersForTable(table, Omni.openBillSince()).reduce(function (a, b) { return a + b.total; }, 0);
   }
 
+  function isOpen(o) { return o.status !== 'delivered' && o.status !== 'cancelled'; }
+
   function visibleOrders(filter, queryText) {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
+    var start = Omni.startOfToday();
     return Omni.orders().filter(function (o) {
-      if (filter === 'active') return o.status !== 'delivered';
-      if (filter === 'delivered') return o.status === 'delivered' && o.createdAt >= start.getTime();
-      return o.createdAt >= start.getTime() || o.status !== 'delivered';
+      if (filter === 'active') return isOpen(o);
+      if (filter === 'delivered') return o.status === 'delivered' && o.createdAt >= start;
+      if (filter === 'cancelled') return o.status === 'cancelled' && o.createdAt >= start;
+      return o.createdAt >= start || isOpen(o);
     }).filter(function (o) {
       if (!queryText) return true;
-      return (o.code + ' ' + o.table).toLowerCase().indexOf(queryText) > -1;
+      return (String(o.code) + ' ' + String(o.table)).toLowerCase().indexOf(queryText) > -1;
     });
   }
 
   function renderOrders() {
-    var start = new Date(); start.setHours(0, 0, 0, 0);
+    var start = Omni.startOfToday();
     var list = Omni.orders().filter(function (o) {
-      if (dashFilter === 'active') return o.status !== 'delivered';
-      return o.createdAt >= start.getTime() || o.status !== 'delivered';
+      if (dashFilter === 'active') return isOpen(o);
+      return o.createdAt >= start || isOpen(o);
     });
     var map = { dashboard: '#dashOrders', orders: '#ordersList' };
     Object.keys(map).forEach(function (k) {
@@ -3477,6 +3821,7 @@ window.TABLE_QR = {
 
   /* ---------- notifications ---------- */
   function seedFeed() {
+    if (Omni.mode() === 'api') return;
     if (Omni.notifications().length) return;
     var recent = Omni.orders().filter(function (o) { return o.type === 'order'; }).slice(0, 4);
     recent.forEach(function (o) {
@@ -3509,26 +3854,26 @@ window.TABLE_QR = {
     var items = Omni.items();
     var cats = Omni.categories();
     var catName = function (id) {
-      var c = cats.filter(function (x) { return x.id === id; })[0];
+      var c = cats.filter(function (x) { return String(x.id) === String(id); })[0];
       return c ? c.name : id;
     };
     var rows = items.filter(function (i) {
       if (!menuQuery) return true;
-      return (i.name + ' ' + i.desc + ' ' + catName(i.category)).toLowerCase().indexOf(menuQuery) > -1;
+      return (String(i.name) + ' ' + String(i.desc || '') + ' ' + String(catName(i.category))).toLowerCase().indexOf(menuQuery) > -1;
     });
     $('#menuSub').textContent = items.filter(function (i) { return i.available; }).length + ' of ' + items.length + ' items available · edits go live instantly';
     $('#menuTable').innerHTML = rows.length ? rows.map(function (i) {
       var deleting = confirmDelete === String(i.id);
       return '<tr>' +
-        '<td><div class="tbl__dish"><div class="tbl__thumb"><img src="' + Omni.itemImage(i) + '" alt="" loading="lazy" onerror="this.onerror=null;this.src=\'' + Omni.fallbackSVG() + '\'"></div>' +
+        '<td><div class="tbl__dish"><div class="tbl__thumb"><img src="' + esc(Omni.itemImage(i)) + '" alt="" loading="lazy" data-fallback="' + esc(Omni.fallbackSVG()) + '"></div>' +
           '<div><div class="tbl__name">' + esc(i.name) + '</div><div class="tbl__cat">' + esc((i.desc || '').slice(0, 46)) + (i.desc && i.desc.length > 46 ? '…' : '') + '</div></div></div></td>' +
         '<td>' + esc(catName(i.category)) + '</td>' +
         '<td class="num">' + Omni.money(i.price) + '</td>' +
-        '<td><label class="switch"><input type="checkbox" data-availability="' + i.id + '"' + (i.available ? ' checked' : '') + '>' +
+        '<td><label class="switch"><input type="checkbox" data-availability="' + esc(i.id) + '"' + (i.available ? ' checked' : '') + '>' +
           '<span class="switch__track"></span><span class="switch__label">' + (i.available ? 'Available' : 'Off') + '</span></label></td>' +
         '<td><div class="tbl__actions">' +
-          '<button class="btn btn--soft btn--sm" data-edit="' + i.id + '">' + ic('edit', 13) + 'Edit</button>' +
-          '<button class="btn ' + (deleting ? 'btn--danger' : 'btn--soft') + ' btn--sm" data-del="' + i.id + '">' + ic('trash', 13) + (deleting ? 'Confirm' : '') + '</button>' +
+          '<button class="btn btn--soft btn--sm" data-edit="' + esc(i.id) + '">' + ic('edit', 13) + 'Edit</button>' +
+          '<button class="btn ' + (deleting ? 'btn--danger' : 'btn--soft') + ' btn--sm" data-del="' + esc(i.id) + '">' + ic('trash', 13) + (deleting ? 'Confirm' : '') + '</button>' +
         '</div></td>' +
       '</tr>';
     }).join('') : '<tr><td colspan="5"><div class="empty" style="border:0;padding:28px"><h3>No items match</h3><p>Try a different search.</p></div></td></tr>';
@@ -3542,7 +3887,7 @@ window.TABLE_QR = {
     $('#fDesc').value = item ? item.desc : '';
     $('#fPrice').value = item ? item.price : '';
     $('#fCat').innerHTML = Omni.categories().map(function (c) {
-      return '<option value="' + c.id + '"' + (item && item.category === c.id ? ' selected' : '') + '>' + c.name + '</option>';
+      return '<option value="' + esc(c.id) + '"' + (item && String(item.category) === String(c.id) ? ' selected' : '') + '>' + esc(c.name) + '</option>';
     }).join('');
     $('#fImage').value = item && item.image ? item.image : '';
     $('#fVeg').checked = item ? !!item.veg : true;
@@ -3553,31 +3898,49 @@ window.TABLE_QR = {
   }
 
   var imgTimer = null;
+  function setPreviewNode(node, fallbackText) {
+    var box = $('#imgPreview');
+    box.textContent = '';
+    if (node) box.appendChild(node);
+    else box.textContent = fallbackText;
+  }
+  function previewImg(src) {
+    var img = document.createElement('img');
+    img.alt = 'Preview';
+    img.src = src;
+    return img;
+  }
   function validateImage(url) {
     clearTimeout(imgTimer);
     if (!url) {
       hideImageState('');
       return;
     }
+    var safe = Omni.safeUrl ? Omni.safeUrl(url) : '';
+    if (!safe) {
+      setHint('Use a full image URL starting with https://', 'error');
+      setPreviewNode(null, 'Paste a direct image link');
+      return;
+    }
     var pageLike = /(pinterest\.[a-z.]+\/pin|unsplash\.com\/photos|google\.[a-z.]+\/search|instagram\.com\/p\/|imgur\.com\/a\/|facebook\.com\/photo)/i;
-    var hint = $('#imgHint');
-    if (pageLike.test(url)) {
+    if (pageLike.test(safe)) {
       setHint('That is a web page, not an image file. Open the image, then copy the direct link (ending in .jpg / .png).', 'error');
-      $('#imgPreview').innerHTML = '<span>Paste a direct image link</span>';
+      setPreviewNode(null, 'Paste a direct image link');
       return;
     }
     setHint('Checking image…', '');
     imgTimer = setTimeout(function () {
       var probe = new Image();
       probe.onload = function () {
-        $('#imgPreview').innerHTML = '<img src="' + url + '" alt="Preview">';
+        var img = previewImg(safe);
+        setPreviewNode(img, '');
         setHint('Image loaded · ' + probe.naturalWidth + ' × ' + probe.naturalHeight + 'px', 'ok');
       };
       probe.onerror = function () {
-        $('#imgPreview').innerHTML = '<span>Could not load — fallback will be used</span>';
+        setPreviewNode(null, 'Could not load — fallback will be used');
         setHint('This URL did not load as an image. The card will show a fallback photo until it works.', 'error');
       };
-      probe.src = url;
+      probe.src = safe;
     }, 420);
   }
   function setHint(text, kind) {
@@ -3586,7 +3949,7 @@ window.TABLE_QR = {
     h.className = 'field__hint' + (kind ? ' is-' + kind : '');
   }
   function hideImageState(src) {
-    $('#imgPreview').innerHTML = src ? '<img src="' + src + '" alt="Preview">' : '<span>Image preview</span>';
+    setPreviewNode(src ? previewImg(src) : null, 'Image preview');
     setHint('Paste a direct image link. Leave empty to use the bundled photo.', '');
   }
 
@@ -3594,44 +3957,63 @@ window.TABLE_QR = {
     e.preventDefault();
     var id = $('#fId').value;
     var url = $('#fImage').value.trim();
+    var category = $('#fCat').value;
+    var price = Number($('#fPrice').value);
+    var name = $('#fName').value.trim();
+    if (!name) { toast('Enter an item name', 'info'); $('#fName').focus(); return; }
+    if (!category) { toast('Choose a category', 'info'); $('#fCat').focus(); return; }
+    if (!Number.isFinite(price) || price < 0 || price > 100000) { toast('Enter a valid price', 'info'); $('#fPrice').focus(); return; }
+    if (url && Omni.safeUrl && !Omni.safeUrl(url)) { toast('Image URL must start with http(s)://', 'info'); $('#fImage').focus(); return; }
     var patch = {
-      name: $('#fName').value.trim(),
+      name: name,
       desc: $('#fDesc').value.trim(),
-      price: Number($('#fPrice').value) || 0,
-      category: $('#fCat').value,
+      price: Math.round(price * 100) / 100,
+      category: category,
       veg: $('#fVeg').checked,
       available: $('#fAvailable').checked
     };
     if (id) patch.id = id;
     if (url) patch.image = url;
     else if (id) patch.image = '';
-    if (!patch.name) return;
-    Omni.saveItem(patch);
-    closeModal('itemModal');
-    toast((id ? 'Updated' : 'Added') + ' · ' + patch.name + ' is live on the menu', 'success');
-    renderMenu();
+    var btn = e.target.querySelector('button[type="submit"]');
+    if (btn) btn.disabled = true;
+    Promise.resolve().then(function () { return Omni.saveItem(patch); }).then(function () {
+      if (btn) btn.disabled = false;
+      closeModal('itemModal');
+      toast((id ? 'Updated' : 'Added') + ' · ' + patch.name + ' is live on the menu', 'success');
+      renderMenu();
+    }).catch(function (err) {
+      if (btn) btn.disabled = false;
+      toast(errText(err), 'info');
+    });
   }
 
   /* ---------- qr ---------- */
   function qrMarkup(table, size) {
     var qr = (window.TABLE_QR || {})[table];
     if (!qr) return '';
-    return '<svg viewBox="0 0 ' + qr.size + ' ' + qr.size + '" shape-rendering="crispEdges" role="img" aria-label="QR code for table ' + table + '">' +
+    return '<svg viewBox="0 0 ' + qr.size + ' ' + qr.size + '" shape-rendering="crispEdges" role="img" aria-label="QR code for table ' + esc(table) + '">' +
       '<rect width="' + qr.size + '" height="' + qr.size + '" fill="#fff"></rect>' +
       '<path d="' + qr.path + '" fill="#244B3B"></path></svg>';
   }
+  function qrUrlFor(table) {
+    var base = String(Omni.settings().menuBaseUrl || '').trim();
+    if (base && Omni.safeUrl) base = Omni.safeUrl(base) || '';
+    var sep = base.indexOf('?') > -1 ? '&' : '?';
+    return base.replace(/\/+$/, '') + sep + 'table=' + encodeURIComponent(table);
+  }
   function renderQr() {
-    var base = Omni.settings().menuBaseUrl;
     var html = Omni.tables().map(function (t) {
-      var qr = (window.TABLE_QR || {})[t.table];
-      var url = (qr && qr.url) || (base + '?table=' + t.table);
+      var table = String(t.table);
+      var url = qrUrlFor(table);
+      var qrSvg = qrMarkup(table);
       return '<div class="qr-card">' +
-        '<div class="qr-card__code">' + qrMarkup(t.table) + '</div>' +
-        '<div><div class="qr-card__table">Table ' + t.table + '</div>' +
-        '<div class="qr-card__link">' + esc(url.replace('https://', '')) + '</div></div>' +
+        '<div class="qr-card__code">' + (qrSvg || '<span style="font-size:12px;color:var(--muted)">QR artwork unavailable for this table token — copy the link to generate one.</span>') + '</div>' +
+        '<div><div class="qr-card__table">Table ' + esc(table) + '</div>' +
+        '<div class="qr-card__link">' + esc(url.replace(/^https:\/\//, '')) + '</div></div>' +
         '<div class="qr-card__actions">' +
-          '<button class="btn btn--soft btn--sm" data-qr-download="' + t.table + '">' + ic('download', 13) + 'SVG</button>' +
-          '<button class="btn btn--soft btn--sm" data-qr-copy="' + t.table + '">' + ic('copy', 13) + 'Link</button>' +
+          (qrSvg ? '<button class="btn btn--soft btn--sm" data-qr-download="' + esc(table) + '">' + ic('download', 13) + 'SVG</button>' : '') +
+          '<button class="btn btn--soft btn--sm" data-qr-copy="' + esc(table) + '">' + ic('copy', 13) + 'Link</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -3642,7 +4024,7 @@ window.TABLE_QR = {
   }
   function downloadQr(table) {
     var qr = (window.TABLE_QR || {})[table];
-    if (!qr) return;
+    if (!qr) { toast('QR artwork is not bundled for this table', 'info'); return; }
     var svg = '<?xml version="1.0" encoding="UTF-8"?>' +
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + qr.size + ' ' + qr.size + '" width="600" height="600" shape-rendering="crispEdges">' +
       '<rect width="' + qr.size + '" height="' + qr.size + '" fill="#ffffff"/><path d="' + qr.path + '" fill="#244B3B"/></svg>';
@@ -3656,8 +4038,7 @@ window.TABLE_QR = {
     } catch (e) { toast('Download blocked in this preview', 'info'); }
   }
   function copyQrLink(table) {
-    var qr = (window.TABLE_QR || {})[table];
-    var url = (qr && qr.url) || (Omni.settings().menuBaseUrl + '?table=' + table);
+    var url = qrUrlFor(table);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(url).then(function () { toast('Menu link copied', 'success'); })
         .catch(function () { toast(url, 'info'); });
@@ -3681,11 +4062,24 @@ window.TABLE_QR = {
 
   /* ---------- boot ---------- */
   function start() {
+    document.addEventListener('error', function (e) {
+      var img = e.target;
+      if (!img || !img.tagName || img.tagName !== 'IMG') return;
+      var fb = img.getAttribute('data-fallback');
+      if (fb && img.dataset && img.dataset.fbApplied !== '1') {
+        img.dataset.fbApplied = '1';
+        img.src = fb;
+      }
+    }, true);
     bootAuth();
     seedFeed();
     // live cross-panel updates
     window.addEventListener('storage', function () { renderAll(); });
-    setInterval(function () { renderOrders(); renderFeed(); }, 45000);
+    setInterval(function () {
+      if (!appStarted) return;
+      if (Omni.mode() === 'api') Omni.refresh(true, false).then(handleRefreshResult);
+      renderOrders(); renderFeed();
+    }, 10000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
