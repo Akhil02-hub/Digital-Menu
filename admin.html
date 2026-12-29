@@ -2737,7 +2737,6 @@ window.FOOD_IMAGES = {"brownie":"data:image/jpeg;base64,/9j/2wBDAAoKCgoLCgwNDQwQ
         };
       }
       var paid = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled'; });
-      var revenue = function (arr) { return arr.reduce(function (a, b) { return a + b.total; }, 0); };
 
       // Daily totals: live orders (last 24 h) merged with the rolled-up summaries
       // that pruneOldOrders() writes for anything older. Without the summaries the
