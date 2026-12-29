@@ -60,6 +60,20 @@
       : 'This menu link is missing a table number. Please scan the QR code on your table.');
     return;
   }
+  /* A well-formed table number (e.g. ?table=99) still has to exist. In the demo
+     build the table list is local; on the server a public bill probe returns 404
+     for an unknown table. Offline failures fall through so a flaky connection
+     never locks a real guest out of the menu. */
+  function tableExists(cb) {
+    if (Omni.mode && Omni.mode() === 'api') {
+      fetch('/api/orders?table=' + encodeURIComponent(table) + '&limit=1', { headers: { accept: 'application/json' } })
+        .then(function (r) { cb(r.status !== 404); })
+        .catch(function () { cb(true); });
+      return;
+    }
+    var list = Omni.tables();
+    cb(!list.length || list.some(function (t) { return String(t.table) === table; }));
+  }
   var CART_KEY = 'omni.cart.' + table;
   var SESSION_KEY = 'omni.session.orders.' + table;
   var VISIT_KEY = 'omni.visit.' + table;
@@ -71,7 +85,10 @@
     var stored = 0;
     try {
       stored = Number(localStorage.getItem(VISIT_KEY)) || 0;
-      if (!stored || now - stored > 6 * 3600 * 1000) {
+      // one window for the whole app: the guest bill and the staff "Request bill"
+      // total must agree on where the current visit starts.
+      var visitWindow = (Omni.billWindowMs && Omni.billWindowMs()) || 6 * 3600 * 1000;
+      if (!stored || now - stored > visitWindow) {
         stored = now;
         localStorage.setItem(VISIT_KEY, String(stored));
       }
@@ -851,7 +868,7 @@
     document.body.style.overflow = 'hidden';
     document.body.classList.add('is-sheet-open');
     if (id === 'cartSheet') renderCart();
-    if (id === 'billSheet') { billState.fetchedAt = 0; renderBill(); startBillTicker(); }
+    if (id === 'billSheet') { billState.fetchedAt = 0; billSignature = ''; renderBill(); startBillTicker(); }
     if (id === 'aboutSheet') renderAbout();
     var focusable = getFocusable(s)[0];
     if (focusable) setTimeout(function () {
@@ -1068,14 +1085,39 @@
     });
   }
 
+  var successReturnFocus = null;
+
+  function openSuccess() {
+    var el = $('#success');
+    if (!el || el.classList.contains('is-open')) return;
+    successReturnFocus = document.activeElement;
+    el.classList.add('is-open');
+    el.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    var first = getFocusable(el)[0];
+    if (first) setTimeout(function () { try { first.focus({ preventScroll: true }); } catch (e) {} }, 40);
+  }
+
+  function closeSuccess(restoreFocus) {
+    var el = $('#success');
+    if (!el) return;
+    el.classList.remove('is-open');
+    el.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+    var back = successReturnFocus;
+    successReturnFocus = null;
+    if (restoreFocus !== false && back && back.focus && document.contains(back)) {
+      try { back.focus({ preventScroll: true }); } catch (e) { try { back.focus(); } catch (err) {} }
+    }
+  }
+
   function showSuccess(order) {
     $('#successOrder').textContent = order.code;
     $('#successTable').textContent = 'Table ' + table;
     $('#successTotal').textContent = Omni.money(order.total);
     $('#successItems').textContent = order.items.length + (order.items.length === 1 ? ' item' : ' items');
     $('#successTime').textContent = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
-    $('#success').classList.add('is-open');
-    document.body.style.overflow = 'hidden';
+    openSuccess();
     $$('.check-ring .ring-fg, .check-ring .tick svg').forEach(function (n) {
       n.style.animation = 'none'; void n.offsetWidth; n.style.animation = '';
     });
@@ -1120,6 +1162,9 @@
     var body = $('#billBody');
     var foot = $('#billFoot');
     if (!billState.fetchedAt) {
+      // The loading placeholder replaces the table, so the next paint must
+      // always run even if the data ends up identical to the last render.
+      billSignature = '';
       body.innerHTML = '<div class="bill-loading"><span class="spin"></span>Loading your live bill…</div>';
       foot.style.display = 'none';
     }
@@ -1141,6 +1186,7 @@
   }
 
   function paintBillError(body, foot) {
+    billSignature = '';
     $('#billSub').innerHTML = '<span class="live-pip" style="background:#C0392B"></span>Table ' + esc(table) + ' · offline';
     body.innerHTML = '<div class="empty"><div class="empty__icon">' + icon('bill') + '</div>' +
       '<h3>Could not load your bill</h3><p>Check your connection and try again.</p>' +
@@ -1155,6 +1201,15 @@
     var req = Omni.openRequests(table).filter(function (o) { return o.type === 'bill'; })[0];
     $('#billSub').innerHTML = '<span class="live-pip"></span>Live · Table ' + esc(table) + ' · updated ' +
       new Date(billState.fetchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+    // The ticker re-paints every 4 s. Rebuilding the table on identical data
+    // would drop the scroll position and re-enable a button the guest just
+    // pressed, so only the "updated" stamp above changes when nothing moved.
+    var sig = JSON.stringify([
+      t.orders.map(function (o) { return [o.id, o.status, o.total, (o.items || []).length]; }),
+      req ? req.id : '', t.total, t.items, !!billState.error
+    ]);
+    if (sig === billSignature) return;
+    billSignature = sig;
 
     var html = '';
     if (req) {
@@ -1226,6 +1281,7 @@
       toast('Bill requested — waiter notified for Table ' + table, 'bell');
       setTimeout(function () {
         billState.fetchedAt = 0;
+        billSignature = '';
         openSheet('billSheet');
       }, 300);
     }).catch(function () {
@@ -1277,13 +1333,11 @@
   /* ---------- success / wiring ---------- */
   function bindSuccess() {
     $('#successClose').addEventListener('click', function () {
-      $('#success').classList.remove('is-open');
-      document.body.style.overflow = '';
+      closeSuccess();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
     $('#successBill').addEventListener('click', function () {
-      $('#success').classList.remove('is-open');
-      document.body.style.overflow = '';
+      closeSuccess(false);
       openSheet('billSheet');
     });
   }
@@ -1317,6 +1371,22 @@
       s.querySelector('.sheet__scrim').addEventListener('click', function () { closeSheet(s.id); });
     });
     document.addEventListener('keydown', function (e) {
+      var successOpen = $('#success') && $('#success').classList.contains('is-open');
+      if (successOpen) {
+        if (e.key === 'Escape') { e.preventDefault(); closeSuccess(); return; }
+        if (e.key === 'Tab') {
+          var sf = getFocusable($('#success'));
+          if (sf.length) {
+            var sFirst = sf[0], sLast = sf[sf.length - 1];
+            if (e.shiftKey && (document.activeElement === sFirst || !$('#success').contains(document.activeElement))) {
+              e.preventDefault(); sLast.focus();
+            } else if (!e.shiftKey && (document.activeElement === sLast || !$('#success').contains(document.activeElement))) {
+              e.preventDefault(); sFirst.focus();
+            }
+          }
+        }
+        return;
+      }
       if (e.key === 'Escape') { closeAllSheets(); return; }
       if (e.key !== 'Tab') return;
       var open = $$('.sheet.is-open').pop();
@@ -1381,6 +1451,16 @@
 
   /* ---------- boot ---------- */
   function boot() {
+    tableExists(function (ok) {
+      if (!ok) {
+        showTableProblem('Table ' + esc(table) + ' is not set up yet. Please check the number on your QR code, or ask a member of staff.');
+        return;
+      }
+      startApp();
+    });
+  }
+
+  function startApp() {
     renderChrome();
     renderCatNav();
     renderMenu();

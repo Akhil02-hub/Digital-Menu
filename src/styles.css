@@ -857,8 +857,17 @@ input,select,textarea{font-family:inherit;font-size:16px;color:inherit}
 .side__brand .brand-mark{width:36px;height:36px;font-size:17px;border-radius:11px;background:rgba(255,255,255,.1);box-shadow:none}
 .side__brand b{display:block;font-family:var(--serif);font-size:15px;color:#fff;line-height:1.2}
 .side__brand span{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(234,240,233,.6)}
-.side__nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;min-width:0}
+.side__nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;min-width:0;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .side__nav::-webkit-scrollbar{display:none}
+/* Edge fade: on narrow screens the row scrolls sideways (QR / Settings sit past
+   the fold). The mask hints at more content instead of clipping it silently. */
+@media (max-width:899px){
+  .side__nav{
+    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent);
+    mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent);
+    padding-right:34px;
+  }
+}
 @media (min-width:900px){.side__nav{flex-direction:column;overflow:visible}}
 .side-link{
   display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;

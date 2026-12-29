@@ -13,7 +13,7 @@
   'use strict';
 
   var KEY = 'omni.menu.v3';
-  var OPEN_BILL_WINDOW = 4 * 60 * 60 * 1000;   // a table's open bill = orders from the last 4 hours
+  var OPEN_BILL_WINDOW = 6 * 60 * 60 * 1000;   // a table's open bill = the current visit (6h, see README)
   var ORDER_RETENTION_MS = 24 * 60 * 60 * 1000; // keep individual orders for 24 hours only
   var SUMMARY_RETENTION_DAYS = 400;             // compact per-day totals (orders + revenue)
   var NOTIFICATIONS_MAX = 20;
@@ -53,7 +53,8 @@
     var raw = url.trim();
     if (!raw) return '';
     if (/^https?:\/\//i.test(raw)) return safeHttpUrl(raw);
-    if (/^data:image\/svg\+xml[;,]/i.test(raw)) return raw;
+    // Bundled demo photos are JPEG data URIs; SVG data URIs come from fallbacks.
+    if (/^data:image\/(svg\+xml|jpeg|jpg|png|webp|gif)[;,]/i.test(raw)) return raw;
     if (/^assets\//i.test(raw)) return raw;
     return '';
   }
@@ -172,6 +173,8 @@
     try {
       var raw = localStorage.getItem(KEY);
       if (raw) {
+        // normalizeLocalDb mutates and returns the database object (it used to
+        // return the boolean `changed`, which wiped the store to `false`).
         memory = normalizeLocalDb(JSON.parse(raw), Date.now());
         persist(memory);
         return memory;
@@ -219,11 +222,19 @@
     if (changed) db.orders = kept;
     return changed;
   }
+  /** Repair and return the local database object. Always resolves to the db (never a boolean). */
   function normalizeLocalDb(db, nowMs) {
-    if (!db || typeof db !== 'object') return seed();
+    if (!db || typeof db !== 'object' || Array.isArray(db)) return seed();
     var changed = false;
     if (!Array.isArray(db.orders)) { db.orders = []; changed = true; }
     if (!Array.isArray(db.notifications)) { db.notifications = []; changed = true; }
+    if (!Array.isArray(db.items) || !db.items.length) { db.items = SEED_ITEMS.slice(); changed = true; }
+    if (!Array.isArray(db.categories) || !db.categories.length) { db.categories = CATEGORIES.slice(); changed = true; }
+    if (!Array.isArray(db.tables) || !db.tables.length) { db.tables = TABLES.slice(); changed = true; }
+    if (!Number.isFinite(Number(db.counter)) || Number(db.counter) < 1) {
+      db.counter = nextDailyCode(db, nowMs == null ? Date.now() : nowMs);
+      changed = true;
+    }
     if (!db.dailySummaries || typeof db.dailySummaries !== 'object' || Array.isArray(db.dailySummaries)) {
       db.dailySummaries = {};
       changed = true;
@@ -265,7 +276,7 @@
 
     var mergedS = Object.assign({}, defaultSettings(), db.settings && typeof db.settings === 'object' ? db.settings : {});
     if (JSON.stringify(mergedS) !== JSON.stringify(db.settings)) { db.settings = mergedS; changed = true; }
-    return changed;
+    return db;
   }
 
   function nextDailyCode(db, ms) {
@@ -324,9 +335,10 @@
           stamp = dayStart + Math.floor(r() * elapsed);
         }
         var tax = taxPart(subtotal);
+        var seq = code++;
         orders.push({
-          id: 'seed-' + (code++),
-          code: '#' + code,
+          id: 'seed-' + seq,
+          code: '#' + seq,
           table: TABLES[Math.floor(r() * TABLES.length)].table,
           type: 'order',
           items: items,
@@ -773,7 +785,8 @@
       var tax = taxPart(subtotal, db.settings.taxRate);
       var order = {
         id: 'o-' + Date.now() + '-' + Math.floor(Math.random() * 999),
-        code: '#' + (db.counter++),
+        // daily code like the server: restarts at #1 each business day
+        code: '#' + nextDailyCode(db, Date.now()),
         table: payload.table,
         type: payload.type || 'order',
         items: items,
@@ -786,7 +799,6 @@
         deliveredAt: null
       };
       db.orders.push(order);
-      db.counter = db.counter;
       write(db); emit('orders', order); emit('newOrder', order);
       return order;
     },
@@ -958,6 +970,22 @@
           if (r.tagline != null) db.restaurant.tagline = r.tagline;
           if (r.logoUrl) db.restaurant.logoUrl = safeImageUrl(r.logoUrl);
           if (r.menuBaseUrl) db.restaurant.menuBaseUrl = r.menuBaseUrl;
+          if (r.address) db.restaurant.address = r.address;
+          if (r.locality) db.restaurant.locality = r.locality;
+          if (r.region) db.restaurant.region = r.region;
+          if (r.postalCode) db.restaurant.postalCode = r.postalCode;
+          if (r.phone) db.restaurant.phone = r.phone;
+          if (r.whatsapp) db.restaurant.whatsapp = r.whatsapp;
+          if (r.geo && Number.isFinite(Number(r.geo.lat)) && Number.isFinite(Number(r.geo.lng))) {
+            db.restaurant.geo = { lat: Number(r.geo.lat), lng: Number(r.geo.lng) };
+          }
+          if (r.links) {
+            db.restaurant.links = Object.assign({}, db.restaurant.links, {
+              maps: safeHttpUrl(r.links.maps) || db.restaurant.links.maps,
+              instagram: safeHttpUrl(r.links.instagram) || db.restaurant.links.instagram,
+              website: safeHttpUrl(r.links.website) || db.restaurant.links.website
+            });
+          }
         }
         if (res && res.settings) {
           var nextSettings = Object.assign(defaultSettings(), db.settings || {});
@@ -1080,56 +1108,75 @@
         };
       }
       var paid = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled'; });
-      var today = paid.filter(function (o) { return o.createdAt >= dayStart; });
-      var month = paid.filter(function (o) { return o.createdAt >= monthStart; });
-      var revenue = function (arr) { return arr.reduce(function (a, b) { return a + b.total; }, 0); };
+
+      // Daily totals: live orders (last 24 h) merged with the rolled-up summaries
+      // that pruneOldOrders() writes for anything older. Without the summaries the
+      // charts would collapse to a single bar once the first prune has run.
+      var byDay = {};
+      function addDay(key, rev, count) {
+        var row = byDay[key] || { revenue: 0, orders: 0 };
+        row.revenue += Number(rev) || 0;
+        row.orders += Number(count) || 0;
+        byDay[key] = row;
+      }
+      paid.forEach(function (o) { addDay(dayKey(o.createdAt), o.total, 1); });
+      var summaries = db.dailySummaries || {};
+      Object.keys(summaries).forEach(function (key) {
+        var s = summaries[key] || {};
+        addDay(key, s.revenue, s.order_count != null ? s.order_count : s.orders);
+      });
+      function dayTotals(key) {
+        var row = byDay[key] || { revenue: 0, orders: 0 };
+        return { revenue: Math.round(row.revenue * 100) / 100, orders: row.orders };
+      }
+      var todayKey = dayKey(now.getTime());
+      var today = dayTotals(todayKey);
+      var thisMonth = monthKey(now.getTime());
+      var monthRev = 0, monthCount = 0;
+      Object.keys(byDay).forEach(function (key) {
+        if (key.slice(0, 7) === thisMonth) { monthRev += byDay[key].revenue; monthCount += byDay[key].orders; }
+      });
 
       // 14-day series (IST business days)
       var series = [];
       for (var d = 13; d >= 0; d--) {
         var dayUtc = Date.UTC(p.y, p.m, p.d - d);
-        var sMs = dayUtc - IST_OFFSET_MS;
-        var eMs = sMs + 86400000;
-        var dayOrders = paid.filter(function (o) { return o.createdAt >= sMs && o.createdAt < eMs; });
         var dayDate = new Date(dayUtc);
+        var total = dayTotals(dayKey(dayUtc - IST_OFFSET_MS));
         series.push({
           date: dayDate,
           label: dayDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
           short: dayDate.getUTCDate(),
-          revenue: Math.round(revenue(dayOrders) * 100) / 100,
-          orders: dayOrders.length
+          revenue: total.revenue,
+          orders: total.orders
         });
       }
       var months = [];
       for (var m = 5; m >= 0; m--) {
-        var mStartUtc = Date.UTC(p.y, p.m - m, 1);
-        var mEndUtc = Date.UTC(p.y, p.m - m + 1, 1);
-        var ms = new Date(mStartUtc);
-        var sMs2 = mStartUtc - IST_OFFSET_MS;
-        var eMs2 = mEndUtc - IST_OFFSET_MS;
-        var mo = paid.filter(function (o) { return o.createdAt >= sMs2 && o.createdAt < eMs2; });
-        var mRev = Math.round(revenue(mo) * 100) / 100;
-        var mCount = mo.length;
-        var agg = (db.monthHistory || {})[ms.toISOString().slice(0, 7)];
+        var ms = new Date(Date.UTC(p.y, p.m - m, 1));
+        var mk = ms.toISOString().slice(0, 7);
+        var mRev = 0, mCount = 0;
+        Object.keys(byDay).forEach(function (key) {
+          if (key.slice(0, 7) === mk) { mRev += byDay[key].revenue; mCount += byDay[key].orders; }
+        });
+        var agg = (db.monthHistory || {})[mk];
         if (!mCount && agg) { mRev = agg.revenue; mCount = agg.orders; }
         months.push({
           label: ms.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
-          revenue: mRev,
+          revenue: Math.round(mRev * 100) / 100,
           orders: mCount
         });
       }
 
       // compare with the same weekday last week — weekends otherwise distort the delta
-      var lwDayUtc = Date.UTC(p.y, p.m, p.d - 7);
-      var lwStart = lwDayUtc - IST_OFFSET_MS;
-      var lastWeek = revenue(paid.filter(function (o) { return o.createdAt >= lwStart && o.createdAt < lwStart + 86400000; }));
+      var lastWeek = dayTotals(dayKey(Date.UTC(p.y, p.m, p.d - 7) - IST_OFFSET_MS)).revenue;
 
       return {
-        todayRevenue: revenue(today),
-        todayOrders: today.length,
-        monthRevenue: revenue(month),
-        monthOrders: month.length,
-        avgOrder: today.length ? revenue(today) / today.length : 0,
+        todayRevenue: today.revenue,
+        todayOrders: today.orders,
+        monthRevenue: Math.round(monthRev * 100) / 100,
+        monthOrders: monthCount,
+        avgOrder: today.orders ? today.revenue / today.orders : 0,
         menuCount: db.items.length,
         availableCount: db.items.filter(function (x) { return x.available; }).length,
         unavailableCount: db.items.filter(function (x) { return !x.available; }).length,
@@ -1162,6 +1209,7 @@
     },
     startOfToday: function (ms) { return dayStartMs(ms); },
     openBillSince: function () { return Date.now() - OPEN_BILL_WINDOW; },
+    billWindowMs: function () { return OPEN_BILL_WINDOW; },
     safeUrl: safeHttpUrl,
     safeImageUrl: safeImageUrl,
 

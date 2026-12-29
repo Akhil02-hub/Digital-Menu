@@ -11,6 +11,8 @@
     "dev": "node server/index.js",
     "deploy": "vercel --prod",
     "api": "node server/index.js",
+    "test": "node --test test/api.test.mjs",
+    "test:e2e": "node test/e2e/demo-ux.mjs && node test/e2e/api-mode.mjs",
     "test:load": "node tools/loadtest.mjs",
     "qr": "python3 tools/build_qr.py",
     "photos": "python3 tools/build_images.py",
@@ -22,5 +24,8 @@
   },
   "engines": {
     "node": "22.x"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
   }
 }

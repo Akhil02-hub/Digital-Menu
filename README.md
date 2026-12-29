@@ -60,8 +60,9 @@ data** restores the starting dataset in demo mode only.
   toggles, water flag, and safe image previews.
 - Tables + QR page: lists tables, lets staff add tables, creates per-table QR tokens, and
   renders printable QR SVGs using the configured `menuBaseUrl` (falling back to the deployed
-  origin). Public QR links resolve the table by token without exposing the token itself in
-  the resolved response.
+  origin). New tables get an unguessable token (`t` + 12 random bytes, base64url); the legacy
+  seeded `midland-NN` tokens keep resolving so printed QRs stay valid. Public QR links resolve
+  the table by token without exposing the token itself in the resolved response.
 - Demo-only reset card is hidden in API mode.
 
 ### Owner dashboard (`admin.html`)
@@ -149,6 +150,7 @@ src/
   js/qrcodes.js                     pre-generated table QR matrices
   pages/*.html                      page templates
 assets/                             food photography and bundled image maps
+assets/js/images.js, thumbs.js     inline image bundles (full photos / 128x96 thumbnails)
 api/
   _db.js, _auth.js, _http.js, _ntfy.js   shared helpers (Neon client, HMAC sessions, validation, ntfy)
   menu.js, orders.js, tables.js, stats.js, auth.js, health.js
@@ -156,6 +158,10 @@ db/schema.sql                       idempotent schema, indexes, views and seed d
 server/index.js                     runnable reference API (same contract as /api)
 tools/
   build.mjs, build_qr.py, loadtest.mjs, build_images.py
+test/
+  api.test.mjs                      API contract suite (PGlite)
+  e2e/demo-ux.mjs, e2e/api-mode.mjs headless-Chromium suites
+  helpers/                          mem-db, harness, api-host
 vercel.json                         routes, headers, CSP, caching
 ```
 
@@ -197,8 +203,9 @@ node tools/loadtest.mjs --base http://127.0.0.1:8080   # read-only contract + lo
 transitions, cancellation, idempotency) require `--write` and `LOADTEST_STAFF_PASSWORD` /
 `LOADTEST_OWNER_PASSWORD`.
 
-Write tests are refused against the production hostname and against any non-loopback host
-unless both `--staging-writes` and `LOADTEST_ALLOW_STAGING_WRITES=1` are supplied. Run writes
+Write tests are refused against the production hostnames (`omni-sitee.vercel.app`,
+`menudemo-one.vercel.app`) and against any non-loopback host unless both
+`--staging-writes` and `LOADTEST_ALLOW_STAGING_WRITES=1` are supplied. Run writes
 only against a disposable local/staging environment — never production data. Reports default
 to the OS temp directory (`--json <path>` overrides).
 
@@ -246,18 +253,30 @@ exists; monitoring uses `/api/health` and `/api/stats`.
 
 ## 8. Testing
 
-- `tools/loadtest.mjs` — contract + load checks against the reference server or staging,
-  read-only by default, temp-dir JSON reports.
-- API handlers and the reference server were verified with isolated mock-SQL and localhost
-  contract suites (no real database connections), covering auth/session cookies, role-scoped
-  logout, menu ETag/304 and CRUD validation, tables by token, orders validation/GST/
-  idempotency/transitions/rate limiting, stats timezone and cancellation exclusion, CORS and
-  security headers.
-- The frontend data layer was verified in an isolated Node VM across local and API modes
-  (no seeding in API mode, no silent downgrade, refresh merging, pending queue dedupe/retry/
-  drop handling, auth and role-scoped logout, table/menu/order CRUD payloads).
+```bash
+npm test                 # API contract suite (real handlers over in-memory Postgres/PGlite)
+npm run test:e2e         # headless-Chromium suites: demo build + production build (API mode)
+npm run test:load        # read-only contract + load checks against the reference server
+```
 
-See `TEST-REPORT.md` for the latest results.
+- `test/api.test.mjs` — the real Vercel handlers (`api/*.js`) against PGlite applying the
+  real `db/schema.sql`: auth/session cookies, role-scoped logout, menu ETag/304 and CRUD
+  validation, table token lookup (legacy `midland-NN` + unguessable new tokens), orders
+  validation/GST/idempotency/transitions/rate limiting and concurrent daily-code allocation,
+  stats timezone and cancellation exclusion.
+- `test/e2e/demo-ux.mjs` — the built demo pages in Chromium: QR table handling (valid,
+  invalid, unknown), menu rendering and photos, cart/checkout, live bill, staff board
+  actions, QR page, owner charts, and logout reachability at phone width.
+- `test/e2e/api-mode.mjs` — the production build served through the real handlers
+  (`test/helpers/api-host.mjs`, HTTP bridge over PGlite): guest order → bill → request bill →
+  staff login/advance → owner KPIs/chart → unknown-table rejection → wrong-password error.
+- `tools/loadtest.mjs` — contract + load checks against the reference server or staging,
+  read-only by default, temp-dir JSON reports (`--write` needs `LOADTEST_STAFF_PASSWORD` /
+  `LOADTEST_OWNER_PASSWORD`).
+- `test/helpers/` — `mem-db.mjs` (PGlite stand-in for `api/_db.js`), `harness.mjs` (copies
+  `api/` and calls handlers directly), `api-host.mjs` (HTTP bridge for browser tests).
+
+See `TEST-REPORT.md` for the latest results and `.audit/FINDINGS.md` for the audit log.
 
 ---
 

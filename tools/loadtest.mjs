@@ -56,7 +56,9 @@ const OUT = path.resolve(arg('--json', path.join(os.tmpdir(), 'omni-load-report.
 let baseUrl;
 try { baseUrl = new URL(BASE); } catch { console.error('Invalid --base URL:', BASE); process.exit(2); }
 const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]|::1)$/i.test(baseUrl.hostname);
-const PRODUCTION = /(^|\.)omni-sitee\.vercel\.app$/i.test(baseUrl.hostname);
+// Any known production host (the current deploy + the legacy alias) is refused
+// for --write, so a stray `--base https://…` can never write test orders to prod.
+const PRODUCTION = /(^|\.)(omni-sitee|menudemo-one)\.vercel\.app$/i.test(baseUrl.hostname);
 
 if (WRITE) {
   if (PRODUCTION) {
