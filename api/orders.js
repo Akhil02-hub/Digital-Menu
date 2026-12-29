@@ -182,8 +182,11 @@ export default async function handler(req, res) {
       }
 
       // Staff/owner can read the full board; guests may only read one table's bill.
-      if (!session) {
-        if (!tableNo) return json(res, 401, { error: 'unauthorised' });
+      if (!session && !tableNo) return json(res, 401, { error: 'unauthorised' });
+      // An explicit table filter is validated for every caller: ?table=99 is a
+      // 404 whether or not a staff cookie is present (it used to fall through to
+      // an empty 200 board for signed-in users, hiding a mistyped table number).
+      if (tableNo) {
         const [t] = await sql`
           select id from dining_tables
           where restaurant_id = ${rid} and table_no = ${tableNo} limit 1`;
@@ -339,23 +342,31 @@ export default async function handler(req, res) {
       }
 
       // Code generation + header + items in one atomic statement. The code is
-      // scoped to the restaurant's business day (Asia/Kolkata). Retry on the rare
-      // concurrent code collision; an idempotency race returns the winning row.
+      // scoped to the restaurant's business day (Asia/Kolkata). The daily number
+      // comes from order_counters: a single upsert that takes a row lock on the
+      // day's counter, so N concurrent checkouts get N distinct numbers instead of
+      // racing on max(code)+1 and tripping the unique index.
       let inserted = null;
       for (let attempt = 0; attempt < 6; attempt++) {
         try {
-          const [{ next_code }] = await sql`
-            select coalesce(max(substring(code from '[0-9]+')::int), 0) + 1 as next_code
-            from orders
-            where restaurant_id = ${rid}
-              and business_date = timezone(${BUSINESS_TZ}, now())::date`;
-          const code = `#${next_code}`;
           const [row] = await sql`
-            with ins as (
+            with day as (
+              select (timezone(${BUSINESS_TZ}, now()))::date as business_date
+            ), counter as (
+              insert into order_counters (restaurant_id, business_date, last_code)
+              select ${rid}, day.business_date,
+                     coalesce((select max(substring(code from '[0-9]+')::int) from orders
+                                where restaurant_id = ${rid} and business_date = day.business_date), 0) + 1
+              from day
+              on conflict (restaurant_id, business_date) do update
+                set last_code = order_counters.last_code + 1
+              returning last_code, business_date
+            ), ins as (
               insert into orders (restaurant_id, table_id, code, business_date, type, status,
                                   subtotal, tax, total, note, idempotency_key, request_hash)
-              values (${rid}, ${t.id}, ${code}, timezone(${BUSINESS_TZ}, now())::date,
-                      ${type}, 'new', ${subtotal}, ${tax}, ${total}, ${note}, ${idemKey}, ${hash})
+              select ${rid}, ${t.id}, '#' || counter.last_code, counter.business_date,
+                     ${type}, 'new', ${subtotal}, ${tax}, ${total}, ${note}, ${idemKey}, ${hash}
+              from counter
               on conflict (restaurant_id, idempotency_key) where idempotency_key is not null do nothing
               returning id, code, created_at
             ), items as (

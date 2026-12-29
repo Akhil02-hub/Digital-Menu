@@ -95,6 +95,17 @@ create table if not exists orders (
   delivered_at    timestamptz
 );
 
+-- One row per restaurant and business day: the last daily order number issued.
+-- A single atomic upsert hands out codes, so concurrent checkouts never collide
+-- on the idx_orders_business_day_code unique index (the old max(code)+1 read
+-- could hand the same number to two simultaneous requests).
+create table if not exists order_counters (
+  restaurant_id int not null references restaurants(id) on delete cascade,
+  business_date date not null,
+  last_code     int not null default 0,
+  primary key (restaurant_id, business_date)
+);
+
 create table if not exists order_items (
   id             serial primary key,
   order_id       int not null references orders(id) on delete cascade,
@@ -290,7 +301,7 @@ where r.slug = 'menudemo'
 insert into menu_items (restaurant_id, category_id, name, description, price, is_veg, is_available, is_water, tag, sort_order)
 select r.id, c.id, m.name, m.description, m.price, m.is_veg, true, m.is_water, m.tag, m.sort_order
 from restaurants r
-join (values
+cross join (values
   ('Breakfast', 'Idli & Vada Sambar', 'Three steamed idlis, one medu vada, sambar and coconut chutney.', 70, true, false, 'All-day', 1),
   ('Breakfast', 'Masala Dosa', 'Crisp dosa, potato masala, chutney and sambar.', 90, true, false, null, 2),
   ('Starters', 'Chicken 65', 'Crisp fried chicken, curry leaf, green chilli.', 240, false, false, 'Most loved', 3),

@@ -9,9 +9,10 @@ the in-app preview needs. The production build (--prod) writes to deploy/
 with cacheable external images and the /api transport enabled.
 
 Pillow is optional: it is only used to make small inline thumbnails for
-the demo staff/admin pages. On machines (or CI images) without Pillow we
-fall back to the existing bundled image file, so the build never fails
-because of a missing optional dependency.
+the demo staff/admin pages. Without it the build uses the committed thumb
+bundle (assets/js/thumbs.js, ~72 KB for 18 images) so those pages stay
+light; only if that file is missing does it fall back to the full-size
+image bundle, so the build never fails on an optional dependency.
 """
 import base64, io, json, os, re, shutil, sys
 
@@ -20,17 +21,30 @@ SRC = os.path.join(ROOT, 'src')
 
 
 def read(p):
-    with open(os.path.join(ROOT, p), 'r', encoding='utf-8') as f:
+    # utf-8-sig drops a leading BOM (a BOM before <!DOCTYPE> pushes some mobile
+    # browsers into quirks mode; index.html had one, staff/admin did not).
+    with open(os.path.join(ROOT, p), 'r', encoding='utf-8-sig') as f:
         return f.read()
 
 
+THUMBS_JS = 'assets/js/thumbs.js'
+
+
 def thumb_bundle():
-    """Small thumbnails for the staff/admin tables (keeps those pages light)."""
+    """Small thumbnails for the staff/admin tables (keeps those pages light).
+
+    Order of preference:
+      1. Pillow, if installed — regenerates 128x96 q68 thumbs from assets/img.
+      2. The committed thumb bundle (assets/js/thumbs.js) — what CI/Vercel use,
+         so the demo staff/admin pages stay ~70 KB of images instead of ~1 MB.
+      3. Only as a last resort, the full-size bundle (images.js) — correct but
+         heavy; inlining megabyte photos into a table page is never ideal.
+    """
     try:
         from PIL import Image
     except Exception:
-        # Pillow is not installed (e.g. the Vercel build image). The
-        # pre-generated bundle in assets/js/images.js works just as well.
+        if os.path.exists(os.path.join(ROOT, THUMBS_JS)):
+            return read(THUMBS_JS)
         return read('assets/js/images.js')
 
     out = {}
@@ -96,8 +110,15 @@ def main():
     build('admin.html', ['src/js/store.js', 'src/js/admin.js'], small_images, out_dir)
 
     if prod:
+        # The production pages carry their own image map (asset URLs), so the
+        # demo-only inline bundles under assets/js/ are never requested there —
+        # copying them would ship ~1 MB of dead base64 to the CDN.
         shutil.rmtree(os.path.join(ROOT, 'deploy', 'assets'), ignore_errors=True)
-        shutil.copytree(os.path.join(ROOT, 'assets'), os.path.join(ROOT, 'deploy', 'assets'))
+        shutil.copytree(
+            os.path.join(ROOT, 'assets'),
+            os.path.join(ROOT, 'deploy', 'assets'),
+            ignore=shutil.ignore_patterns('js'),
+        )
 
 
 if __name__ == '__main__':

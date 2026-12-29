@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover - tooling helper
     sys.exit("qrcode is required: pip install qrcode")
 
 
-DEFAULT_BASE = "https://omni-sitee.vercel.app/"
+DEFAULT_BASE = "https://menudemo-one.vercel.app/"
 DEFAULT_OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "js", "qrcodes.js")
 
 

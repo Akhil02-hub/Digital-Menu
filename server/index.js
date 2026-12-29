@@ -100,7 +100,7 @@ const RESTAURANT = {
   },
   tagline: 'Kodad · Hyderabad–Vijayawada Highway',
   logoUrl: null,
-  menuBaseUrl: process.env.MENU_BASE_URL || 'https://omni-sitee.vercel.app/'
+  menuBaseUrl: process.env.MENU_BASE_URL || 'https://menudemo-one.vercel.app/'
 };
 const SETTINGS = { taxRate: GST_RATE, taxInclusive: true, menuBaseUrl: RESTAURANT.menuBaseUrl };
 
@@ -670,7 +670,7 @@ async function handle(req, res) {
       metrics.rejected++; return json(res, 400, { error: 'seats must be between 1 and 50' });
     }
     if (tables.has(tableNo)) return json(res, 409, { error: 'table already exists' });
-    const row = { id: nextTableId++, table_no: tableNo, seats, qr_token: 'midland-' + tableNo };
+    const row = { id: nextTableId++, table_no: tableNo, seats, qr_token: 't' + crypto.randomBytes(12).toString('base64url') };
     tables.set(tableNo, row);
     return json(res, 201, { table: { id: row.id, table: row.table_no, seats: row.seats, qrToken: row.qr_token } });
   }
@@ -685,10 +685,10 @@ async function handle(req, res) {
       tableNo = normalizeTableNo(rawTable);
       if (!tableNo) { metrics.rejected++; return json(res, 400, { error: 'bad table' }); }
     }
-    if (!session) {
-      if (!tableNo) return json(res, 401, { error: 'unauthorised' });
-      if (!tables.has(tableNo)) return json(res, 404, { error: 'unknown table' });
-    }
+    if (!session && !tableNo) { metrics.rejected++; return json(res, 401, { error: 'unauthorised' }); }
+    // An explicit table filter is validated for every caller: ?table=99 is a 404
+    // whether or not a staff cookie is present.
+    if (tableNo && !tables.has(tableNo)) return json(res, 404, { error: 'unknown table' });
     let sinceMs = null;
     if (url.searchParams.get('since') != null && url.searchParams.get('since') !== '') {
       const s = Number(url.searchParams.get('since'));

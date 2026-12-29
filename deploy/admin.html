@@ -865,8 +865,17 @@ input,select,textarea{font-family:inherit;font-size:16px;color:inherit}
 .side__brand .brand-mark{width:36px;height:36px;font-size:17px;border-radius:11px;background:rgba(255,255,255,.1);box-shadow:none}
 .side__brand b{display:block;font-family:var(--serif);font-size:15px;color:#fff;line-height:1.2}
 .side__brand span{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:rgba(234,240,233,.6)}
-.side__nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;min-width:0}
+.side__nav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px;min-width:0;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .side__nav::-webkit-scrollbar{display:none}
+/* Edge fade: on narrow screens the row scrolls sideways (QR / Settings sit past
+   the fold). The mask hints at more content instead of clipping it silently. */
+@media (max-width:899px){
+  .side__nav{
+    -webkit-mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent);
+    mask-image:linear-gradient(to right,#000 calc(100% - 34px),transparent);
+    padding-right:34px;
+  }
+}
 @media (min-width:900px){.side__nav{flex-direction:column;overflow:visible}}
 .side-link{
   display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:11px;
@@ -1475,7 +1484,7 @@ html.has-depth .hero__body{will-change:transform}
       </div>
       <div class="topbar__actions">
         <span class="live-dot"><i></i>Live</span>
-        <button class="icon-btn hide-mobile" id="topLogout" aria-label="Logout">
+        <button class="icon-btn" id="topLogout" aria-label="Logout" title="Log out">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 17l5-5-5-5"/><path d="M20 12H9"/><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6"/></svg>
         </button>
       </div>
@@ -1636,7 +1645,10 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   'use strict';
 
   var KEY = 'omni.menu.v3';
-  var OPEN_BILL_WINDOW = 4 * 60 * 60 * 1000;   // a table's open bill = orders from the last 4 hours
+  var OPEN_BILL_WINDOW = 6 * 60 * 60 * 1000;   // a table's open bill = the current visit (6h, see README)
+  var ORDER_RETENTION_MS = 24 * 60 * 60 * 1000; // keep individual orders for 24 hours only
+  var SUMMARY_RETENTION_DAYS = 400;             // compact per-day totals (orders + revenue)
+  var NOTIFICATIONS_MAX = 20;
   var CUR = '\u20B9';
   var IST_OFFSET_MS = 330 * 60 * 1000;         // Asia/Kolkata, no DST
 
@@ -1673,7 +1685,8 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     var raw = url.trim();
     if (!raw) return '';
     if (/^https?:\/\//i.test(raw)) return safeHttpUrl(raw);
-    if (/^data:image\/svg\+xml[;,]/i.test(raw)) return raw;
+    // Bundled demo photos are JPEG data URIs; SVG data URIs come from fallbacks.
+    if (/^data:image\/(svg\+xml|jpeg|jpg|png|webp|gif)[;,]/i.test(raw)) return raw;
     if (/^assets\//i.test(raw)) return raw;
     return '';
   }
@@ -1683,32 +1696,32 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
      Breakfast, biryani, cold-pressed curries, Chinese and fresh bakery. */
   var CATEGORIES = [
     { id: 'breakfast', name: 'Breakfast' },
-    { id: 'starters',  name: 'Starters' },
-    { id: 'biryani',   name: 'Biryani' },
-    { id: 'curries',   name: 'Curries & Rice' },
+    { id: 'starters', name: 'Starters' },
+    { id: 'biryani', name: 'Biryani' },
+    { id: 'curries', name: 'Curries & Rice' },
     { id: 'beverages', name: 'Beverages' },
-    { id: 'desserts',  name: 'Desserts' }
+    { id: 'desserts', name: 'Desserts' }
   ];
 
   var SEED_ITEMS = [
-    { id: 1,  name: 'Idli & Vada Sambar', desc: 'Three steamed idlis, one medu vada, sambar and coconut chutney.', price: 70,  category: 'breakfast', img: 'idli_vada', veg: true, available: true, tag: 'All-day' },
-    { id: 2,  name: 'Masala Dosa', desc: 'Crisp dosa, potato masala, chutney and sambar.', price: 90,  category: 'breakfast', img: 'masala_dosa', veg: true, available: true },
-    { id: 3,  name: 'Chicken 65', desc: 'Crisp fried chicken, curry leaf, green chilli.', price: 240, category: 'starters', img: 'chicken_65', veg: false, available: true, tag: 'Most loved' },
-    { id: 4,  name: 'Paneer Tikka', desc: 'Charred cottage cheese, bell peppers, mint chutney.', price: 220, category: 'starters', img: 'paneer_tikka', veg: true, available: true },
-    { id: 5,  name: 'Chicken Manchurian', desc: 'Indo-Chinese classic, glossy sauce, spring onion.', price: 230, category: 'starters', img: 'chicken_manchurian', veg: false, available: true },
-    { id: 6,  name: 'Tandoori Chicken (Half)', desc: 'Clay-oven chicken, charred spice crust, lemon and onion.', price: 320, category: 'starters', img: 'tandoori_chicken', veg: false, available: true },
-    { id: 7,  name: 'Margherita Pizza', desc: 'Nine-inch hand-stretched base, mozzarella, basil.', price: 180, category: 'starters', img: 'margherita_pizza', veg: true, available: true },
-    { id: 8,  name: 'Hyderabadi Chicken Biryani', desc: 'Dum-cooked basmati, saffron, fried onion, boiled egg.', price: 280, category: 'biryani', img: 'chicken_biryani', veg: false, available: true, tag: 'Signature' },
-    { id: 9,  name: 'Mutton Dum Biryani', desc: 'Slow-cooked mutton, long-grain rice, raita on the side.', price: 340, category: 'biryani', img: 'mutton_biryani', veg: false, available: true },
+    { id: 1, name: 'Idli & Vada Sambar', desc: 'Three steamed idlis, one medu vada, sambar and coconut chutney.', price: 70, category: 'breakfast', img: 'idli_vada', veg: true, available: true, tag: 'All-day' },
+    { id: 2, name: 'Masala Dosa', desc: 'Crisp dosa, potato masala, chutney and sambar.', price: 90, category: 'breakfast', img: 'masala_dosa', veg: true, available: true },
+    { id: 3, name: 'Chicken 65', desc: 'Crisp fried chicken, curry leaf, green chilli.', price: 240, category: 'starters', img: 'chicken_65', veg: false, available: true, tag: 'Most loved' },
+    { id: 4, name: 'Paneer Tikka', desc: 'Charred cottage cheese, bell peppers, mint chutney.', price: 220, category: 'starters', img: 'paneer_tikka', veg: true, available: true },
+    { id: 5, name: 'Chicken Manchurian', desc: 'Indo-Chinese classic, glossy sauce, spring onion.', price: 230, category: 'starters', img: 'chicken_manchurian', veg: false, available: true },
+    { id: 6, name: 'Tandoori Chicken (Half)', desc: 'Clay-oven chicken, charred spice crust, lemon and onion.', price: 320, category: 'starters', img: 'tandoori_chicken', veg: false, available: true },
+    { id: 7, name: 'Margherita Pizza', desc: 'Nine-inch hand-stretched base, mozzarella, basil.', price: 180, category: 'starters', img: 'margherita_pizza', veg: true, available: true },
+    { id: 8, name: 'Hyderabadi Chicken Biryani', desc: 'Dum-cooked basmati, saffron, fried onion, boiled egg.', price: 280, category: 'biryani', img: 'chicken_biryani', veg: false, available: true, tag: 'Signature' },
+    { id: 9, name: 'Mutton Dum Biryani', desc: 'Slow-cooked mutton, long-grain rice, raita on the side.', price: 340, category: 'biryani', img: 'mutton_biryani', veg: false, available: true },
     { id: 10, name: 'Veg Dum Biryani', desc: 'Layered basmati, garden vegetables, warm spice.', price: 200, category: 'biryani', img: 'paneer_biryani', veg: true, available: true },
     { id: 11, name: 'Paneer Butter Masala', desc: 'Tomato-cashew gravy, paneer, butter naan alongside.', price: 230, category: 'curries', img: 'paneer_butter_masala', veg: true, available: true },
     { id: 12, name: 'Dal Makhani', desc: 'Black lentils simmered overnight, finished with cream.', price: 210, category: 'curries', img: 'dal_makhani', veg: true, available: true },
     { id: 13, name: 'Veg Fried Rice', desc: 'Wok-tossed rice, carrot, beans, spring onion.', price: 180, category: 'curries', img: 'veg_fried_rice', veg: true, available: true },
     { id: 14, name: 'Cold Coffee', desc: 'Double espresso, cold milk, cocoa dust.', price: 100, category: 'beverages', img: 'cold_coffee', veg: true, available: true },
-    { id: 15, name: 'Fresh Lime Soda', desc: 'Lime, soda, mint. Sweet or salted.', price: 60,  category: 'beverages', img: 'lime_soda', veg: true, available: true },
-    { id: 16, name: 'Chilled Water Bottle', desc: '1 litre packaged drinking water, served chilled.', price: 20,  category: 'beverages', img: 'water_bottle', veg: true, available: true, water: true },
+    { id: 15, name: 'Fresh Lime Soda', desc: 'Lime, soda, mint. Sweet or salted.', price: 60, category: 'beverages', img: 'lime_soda', veg: true, available: true },
+    { id: 16, name: 'Chilled Water Bottle', desc: '1 litre packaged drinking water, served chilled.', price: 20, category: 'beverages', img: 'water_bottle', veg: true, available: true, water: true },
     { id: 17, name: 'Chocolate Brownie', desc: 'Warm brownie, vanilla ice cream, chocolate sauce.', price: 120, category: 'desserts', img: 'brownie', veg: true, available: true },
-    { id: 18, name: 'Gulab Jamun', desc: 'Two warm jamuns in cardamom syrup, pistachio.', price: 80,  category: 'desserts', img: 'gulab_jamun', veg: true, available: true }
+    { id: 18, name: 'Gulab Jamun', desc: 'Two warm jamuns in cardamom syrup, pistachio.', price: 80, category: 'desserts', img: 'gulab_jamun', veg: true, available: true }
   ];
 
   var TABLES = [];
@@ -1718,17 +1731,24 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     name: 'Mid-Land Restaurant',
     short: 'Mid-Land',
     logoMark: 'ML',
-    tagline: 'Kodad · Hyderabad\u2013Vijayawada Highway',
-    address: 'Survey No. 587/7, Y-Junction Bypass, Narasimhapuram, Kodad, Suryapet \u2013 508206',
+    tagline: 'Kodad \u00B7 Hyderabad\u2013Vijayawada Highway',
+    address: 'Dwaraka Nagar, Kodad, Telangana 508233, India',
+    locality: 'Kodad',
+    region: 'Telangana',
+    postalCode: '508233',
+    countryCode: 'IN',
+    phone: '+91 75694 00040',
+    whatsapp: '917569400040',
+    geo: { lat: 17.0153175, lng: 79.9277902 },
     hours: '6:00 AM \u2013 11:00 PM',
     welcome: 'Highway favourites, served hot.',
     hero: 'Dum biryani, cold-pressed curries, all-day breakfast and fresh bakery \u2014 right on the highway.',
-    rating: '4.8',
-    reviews: '2,024',
+    rating: '4.2',
+    reviews: '2,170',
     upi: 'midland.kodad@upi',
     links: {
       maps: 'https://www.google.com/maps/search/?api=1&query=Mid-Land+Restaurant+Kodad+Telangana',
-      instagram: 'https://www.instagram.com/explore/search/keyword/?q=midland%20restaurant%20kodad',
+      instagram: 'https://instagram.com/dineinmidland',
       website: 'https://midlandrestaurant.in/'
     }
   };
@@ -1736,7 +1756,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   // Menu prices are what the guest pays: 5 % GST is already inside them, so an
   // order total is simply the sum of the line prices. `taxPart()` recovers the
   // tax component for the owner's reports — it is never added on top again.
-  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://omni-sitee.vercel.app/' };
+  var SETTINGS = { taxRate: 5, taxInclusive: true, serviceChargeRate: 0, currency: CUR, menuBaseUrl: 'https://menudemo-one.vercel.app/' };
   function taxPart(subtotal, rate) {
     var r = Number(rate == null ? SETTINGS.taxRate : rate) || 0;
     return Math.round((subtotal * r) / (100 + r));
@@ -1755,6 +1775,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   function blankApiState() {
     return {
       monthHistory: {},
+      dailySummaries: {},
       restaurant: defaultRestaurant(),
       settings: defaultSettings(),
       categories: [],
@@ -1767,8 +1788,15 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
   }
   var memory = null;
   function isApiMode() { return TRANSPORT.mode === 'api'; }
+  function persist(db) {
+    if (isApiMode()) return;
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { }
+  }
   function read() {
-    if (memory) return memory;
+    if (memory) {
+      if (!isApiMode() && pruneOldOrders(memory, Date.now())) persist(memory);
+      return memory;
+    }
     if (isApiMode()) {
       // Never mix local demo history into the real API build.
       memory = blankApiState();
@@ -1776,18 +1804,122 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     }
     try {
       var raw = localStorage.getItem(KEY);
-      if (raw) { memory = JSON.parse(raw); return memory; }
-    } catch (e) { /* private mode */ }
+      if (raw) {
+        // normalizeLocalDb mutates and returns the database object (it used to
+        // return the boolean `changed`, which wiped the store to `false`).
+        memory = normalizeLocalDb(JSON.parse(raw), Date.now());
+        persist(memory);
+        return memory;
+      }
+    } catch (e) { /* private mode / corrupt data */ }
     memory = seed();
     write(memory);
     return memory;
   }
   function write(db) {
     memory = db;
-    if (!isApiMode()) {
-      try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
-    }
+    persist(db);
     emit('change', db);
+  }
+
+  /* ---------- retention + compact local state ---------- */
+  function roundMoney(n) {
+    return Math.round(((Number(n) || 0) + Number.EPSILON) * 100) / 100;
+  }
+  function addSummary(db, day, revenue) {
+    var row = db.dailySummaries[day] || { order_count: 0, revenue: 0 };
+    row.order_count = (Number(row.order_count) || 0) + 1;
+    row.revenue = roundMoney((Number(row.revenue) || 0) + (Number(revenue) || 0));
+    db.dailySummaries[day] = row;
+  }
+  /** Roll >24h orders into per-day totals (order count + revenue), then delete them. */
+  function pruneOldOrders(db, nowMs) {
+    nowMs = nowMs == null ? Date.now() : nowMs;
+    if (!db.dailySummaries || typeof db.dailySummaries !== 'object' || Array.isArray(db.dailySummaries)) {
+      db.dailySummaries = {};
+    }
+    var cutoff = nowMs - ORDER_RETENTION_MS;
+    var list = Array.isArray(db.orders) ? db.orders : [];
+    var kept = [];
+    var changed = false;
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      var created = Number(o && o.createdAt) || 0;
+      if (created >= cutoff) { kept.push(o); continue; }
+      changed = true;
+      if ((o.type || 'order') === 'order' && o.status !== 'cancelled') {
+        addSummary(db, dayKey(created || nowMs), o.total);
+      }
+    }
+    if (changed) db.orders = kept;
+    return changed;
+  }
+  /** Repair and return the local database object. Always resolves to the db (never a boolean). */
+  function normalizeLocalDb(db, nowMs) {
+    if (!db || typeof db !== 'object' || Array.isArray(db)) return seed();
+    var changed = false;
+    if (!Array.isArray(db.orders)) { db.orders = []; changed = true; }
+    if (!Array.isArray(db.notifications)) { db.notifications = []; changed = true; }
+    if (!Array.isArray(db.items) || !db.items.length) { db.items = SEED_ITEMS.slice(); changed = true; }
+    if (!Array.isArray(db.categories) || !db.categories.length) { db.categories = CATEGORIES.slice(); changed = true; }
+    if (!Array.isArray(db.tables) || !db.tables.length) { db.tables = TABLES.slice(); changed = true; }
+    if (!Number.isFinite(Number(db.counter)) || Number(db.counter) < 1) {
+      db.counter = nextDailyCode(db, nowMs == null ? Date.now() : nowMs);
+      changed = true;
+    }
+    if (!db.dailySummaries || typeof db.dailySummaries !== 'object' || Array.isArray(db.dailySummaries)) {
+      db.dailySummaries = {};
+      changed = true;
+    }
+    if (pruneOldOrders(db, nowMs)) changed = true;
+
+    // Compact old daily summaries (keep ~13 months).
+    var keys = Object.keys(db.dailySummaries).sort();
+    if (keys.length > SUMMARY_RETENTION_DAYS) {
+      keys.slice(0, keys.length - SUMMARY_RETENTION_DAYS).forEach(function (k) { delete db.dailySummaries[k]; });
+      changed = true;
+    }
+    if (db.notifications.length > NOTIFICATIONS_MAX) {
+      db.notifications = db.notifications.slice(0, NOTIFICATIONS_MAX);
+      changed = true;
+    }
+    if (db.monthHistory && typeof db.monthHistory === 'object') {
+      var mkeys = Object.keys(db.monthHistory).sort();
+      if (mkeys.length > 12) {
+        mkeys.slice(0, mkeys.length - 12).forEach(function (k) { delete db.monthHistory[k]; });
+        changed = true;
+      }
+    } else if ('monthHistory' in db) {
+      db.monthHistory = {};
+      changed = true;
+    }
+
+    // Refresh canonical restaurant/contact profile on legacy local data.
+    var base = defaultRestaurant();
+    var oldR = db.restaurant && typeof db.restaurant === 'object' ? db.restaurant : {};
+    var mergedR = Object.assign({}, base, oldR);
+    ['name', 'short', 'logoMark', 'tagline', 'address', 'locality', 'region', 'postalCode',
+      'countryCode', 'phone', 'whatsapp', 'geo', 'hours', 'welcome', 'hero', 'rating', 'reviews', 'upi'
+    ].forEach(function (k) { mergedR[k] = clone(base[k]); });
+    mergedR.links = Object.assign({}, base.links, oldR.links || {}, {
+      maps: base.links.maps, instagram: base.links.instagram, website: base.links.website
+    });
+    if (JSON.stringify(mergedR) !== JSON.stringify(oldR)) { db.restaurant = mergedR; changed = true; }
+
+    var mergedS = Object.assign({}, defaultSettings(), db.settings && typeof db.settings === 'object' ? db.settings : {});
+    if (JSON.stringify(mergedS) !== JSON.stringify(db.settings)) { db.settings = mergedS; changed = true; }
+    return db;
+  }
+
+  function nextDailyCode(db, ms) {
+    var today = dayKey(ms);
+    var max = 0;
+    (db.orders || []).forEach(function (o) {
+      if (!o || dayKey(o.createdAt) !== today) return;
+      var m = /^#(\d+)$/.exec(String(o.code || ''));
+      if (m) max = Math.max(max, Number(m[1]));
+    });
+    return max + 1;
   }
 
   /* ---------- seed history (deterministic) ---------- */
@@ -1835,9 +1967,10 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           stamp = dayStart + Math.floor(r() * elapsed);
         }
         var tax = taxPart(subtotal);
+        var seq = code++;
         orders.push({
-          id: 'seed-' + (code++),
-          code: '#' + code,
+          id: 'seed-' + seq,
+          code: '#' + seq,
           table: TABLES[Math.floor(r() * TABLES.length)].table,
           type: 'order',
           items: items,
@@ -2082,7 +2215,7 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     } catch (e) { return []; }
   }
   function writePending(list) {
-    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-PENDING_MAX_ENTRIES))); } catch (e) {}
+    try { localStorage.setItem(PENDING_KEY, JSON.stringify(list.slice(-PENDING_MAX_ENTRIES))); } catch (e) { }
   }
   function pendingSlot(item) {
     return String((item.payload && item.payload.table) || '') + '|' + String((item.payload && item.payload.type) || 'order');
@@ -2284,7 +2417,8 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
       var tax = taxPart(subtotal, db.settings.taxRate);
       var order = {
         id: 'o-' + Date.now() + '-' + Math.floor(Math.random() * 999),
-        code: '#' + (db.counter++),
+        // daily code like the server: restarts at #1 each business day
+        code: '#' + nextDailyCode(db, Date.now()),
         table: payload.table,
         type: payload.type || 'order',
         items: items,
@@ -2297,7 +2431,6 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         deliveredAt: null
       };
       db.orders.push(order);
-      db.counter = db.counter;
       write(db); emit('orders', order); emit('newOrder', order);
       return order;
     },
@@ -2469,6 +2602,22 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
           if (r.tagline != null) db.restaurant.tagline = r.tagline;
           if (r.logoUrl) db.restaurant.logoUrl = safeImageUrl(r.logoUrl);
           if (r.menuBaseUrl) db.restaurant.menuBaseUrl = r.menuBaseUrl;
+          if (r.address) db.restaurant.address = r.address;
+          if (r.locality) db.restaurant.locality = r.locality;
+          if (r.region) db.restaurant.region = r.region;
+          if (r.postalCode) db.restaurant.postalCode = r.postalCode;
+          if (r.phone) db.restaurant.phone = r.phone;
+          if (r.whatsapp) db.restaurant.whatsapp = r.whatsapp;
+          if (r.geo && Number.isFinite(Number(r.geo.lat)) && Number.isFinite(Number(r.geo.lng))) {
+            db.restaurant.geo = { lat: Number(r.geo.lat), lng: Number(r.geo.lng) };
+          }
+          if (r.links) {
+            db.restaurant.links = Object.assign({}, db.restaurant.links, {
+              maps: safeHttpUrl(r.links.maps) || db.restaurant.links.maps,
+              instagram: safeHttpUrl(r.links.instagram) || db.restaurant.links.instagram,
+              website: safeHttpUrl(r.links.website) || db.restaurant.links.website
+            });
+          }
         }
         if (res && res.settings) {
           var nextSettings = Object.assign(defaultSettings(), db.settings || {});
@@ -2591,56 +2740,75 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
         };
       }
       var paid = db.orders.filter(function (o) { return o.type === 'order' && o.status !== 'cancelled'; });
-      var today = paid.filter(function (o) { return o.createdAt >= dayStart; });
-      var month = paid.filter(function (o) { return o.createdAt >= monthStart; });
-      var revenue = function (arr) { return arr.reduce(function (a, b) { return a + b.total; }, 0); };
+
+      // Daily totals: live orders (last 24 h) merged with the rolled-up summaries
+      // that pruneOldOrders() writes for anything older. Without the summaries the
+      // charts would collapse to a single bar once the first prune has run.
+      var byDay = {};
+      function addDay(key, rev, count) {
+        var row = byDay[key] || { revenue: 0, orders: 0 };
+        row.revenue += Number(rev) || 0;
+        row.orders += Number(count) || 0;
+        byDay[key] = row;
+      }
+      paid.forEach(function (o) { addDay(dayKey(o.createdAt), o.total, 1); });
+      var summaries = db.dailySummaries || {};
+      Object.keys(summaries).forEach(function (key) {
+        var s = summaries[key] || {};
+        addDay(key, s.revenue, s.order_count != null ? s.order_count : s.orders);
+      });
+      function dayTotals(key) {
+        var row = byDay[key] || { revenue: 0, orders: 0 };
+        return { revenue: Math.round(row.revenue * 100) / 100, orders: row.orders };
+      }
+      var todayKey = dayKey(now.getTime());
+      var today = dayTotals(todayKey);
+      var thisMonth = monthKey(now.getTime());
+      var monthRev = 0, monthCount = 0;
+      Object.keys(byDay).forEach(function (key) {
+        if (key.slice(0, 7) === thisMonth) { monthRev += byDay[key].revenue; monthCount += byDay[key].orders; }
+      });
 
       // 14-day series (IST business days)
       var series = [];
       for (var d = 13; d >= 0; d--) {
         var dayUtc = Date.UTC(p.y, p.m, p.d - d);
-        var sMs = dayUtc - IST_OFFSET_MS;
-        var eMs = sMs + 86400000;
-        var dayOrders = paid.filter(function (o) { return o.createdAt >= sMs && o.createdAt < eMs; });
         var dayDate = new Date(dayUtc);
+        var total = dayTotals(dayKey(dayUtc - IST_OFFSET_MS));
         series.push({
           date: dayDate,
           label: dayDate.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: 'UTC' }),
           short: dayDate.getUTCDate(),
-          revenue: Math.round(revenue(dayOrders) * 100) / 100,
-          orders: dayOrders.length
+          revenue: total.revenue,
+          orders: total.orders
         });
       }
       var months = [];
       for (var m = 5; m >= 0; m--) {
-        var mStartUtc = Date.UTC(p.y, p.m - m, 1);
-        var mEndUtc = Date.UTC(p.y, p.m - m + 1, 1);
-        var ms = new Date(mStartUtc);
-        var sMs2 = mStartUtc - IST_OFFSET_MS;
-        var eMs2 = mEndUtc - IST_OFFSET_MS;
-        var mo = paid.filter(function (o) { return o.createdAt >= sMs2 && o.createdAt < eMs2; });
-        var mRev = Math.round(revenue(mo) * 100) / 100;
-        var mCount = mo.length;
-        var agg = (db.monthHistory || {})[ms.toISOString().slice(0, 7)];
+        var ms = new Date(Date.UTC(p.y, p.m - m, 1));
+        var mk = ms.toISOString().slice(0, 7);
+        var mRev = 0, mCount = 0;
+        Object.keys(byDay).forEach(function (key) {
+          if (key.slice(0, 7) === mk) { mRev += byDay[key].revenue; mCount += byDay[key].orders; }
+        });
+        var agg = (db.monthHistory || {})[mk];
         if (!mCount && agg) { mRev = agg.revenue; mCount = agg.orders; }
         months.push({
           label: ms.toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }),
-          revenue: mRev,
+          revenue: Math.round(mRev * 100) / 100,
           orders: mCount
         });
       }
 
       // compare with the same weekday last week — weekends otherwise distort the delta
-      var lwDayUtc = Date.UTC(p.y, p.m, p.d - 7);
-      var lwStart = lwDayUtc - IST_OFFSET_MS;
-      var lastWeek = revenue(paid.filter(function (o) { return o.createdAt >= lwStart && o.createdAt < lwStart + 86400000; }));
+      var lastWeek = dayTotals(dayKey(Date.UTC(p.y, p.m, p.d - 7) - IST_OFFSET_MS)).revenue;
 
       return {
-        todayRevenue: revenue(today),
-        todayOrders: today.length,
-        monthRevenue: revenue(month),
-        monthOrders: month.length,
-        avgOrder: today.length ? revenue(today) / today.length : 0,
+        todayRevenue: today.revenue,
+        todayOrders: today.orders,
+        monthRevenue: Math.round(monthRev * 100) / 100,
+        monthOrders: monthCount,
+        avgOrder: today.orders ? today.revenue / today.orders : 0,
         menuCount: db.items.length,
         availableCount: db.items.filter(function (x) { return x.available; }).length,
         unavailableCount: db.items.filter(function (x) { return !x.available; }).length,
@@ -2667,12 +2835,13 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     reset: function () {
       if (isApiMode()) return Omni.refresh(true, true);
       memory = null;
-      try { localStorage.removeItem(KEY); } catch (e) {}
+      try { localStorage.removeItem(KEY); } catch (e) { }
       write(seed()); emit('menu', read().items); emit('orders', null);
       return true;
     },
     startOfToday: function (ms) { return dayStartMs(ms); },
     openBillSince: function () { return Date.now() - OPEN_BILL_WINDOW; },
+    billWindowMs: function () { return OPEN_BILL_WINDOW; },
     safeUrl: safeHttpUrl,
     safeImageUrl: safeImageUrl,
 
@@ -2731,10 +2900,10 @@ window.FOOD_IMAGES = {"brownie": "assets/img/brownie.jpg", "chicken_65": "assets
     },
     login: function (role) {
       if (TRANSPORT.mode === 'api') return; // cookie is set by POST /api/auth
-      try { sessionStorage.setItem('omni.session.' + role, '1'); } catch (e) {}
+      try { sessionStorage.setItem('omni.session.' + role, '1'); } catch (e) { }
     },
     logout: function (role) {
-      try { sessionStorage.removeItem('omni.session.' + role); } catch (e) {}
+      try { sessionStorage.removeItem('omni.session.' + role); } catch (e) { }
       if (TRANSPORT.mode === 'api') {
         var apiRole = (role === 'admin' || role === 'owner') ? 'owner' : (role === 'staff' ? 'staff' : '');
         var url = '/api/auth' + (apiRole ? '?role=' + apiRole : '');

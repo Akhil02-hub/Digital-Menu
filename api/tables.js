@@ -3,6 +3,7 @@
 //   GET  (staff/owner) → list dining tables for the restaurant
 //   POST (staff/owner) { table, seats } → create a table + QR token
 // ============================================================
+import crypto from 'node:crypto';
 import { sql, restaurantId, json } from './_db.js';
 import { requireRole } from './_auth.js';
 import { parseBody, normalizeTableNo, queryOf } from './_http.js';
@@ -59,7 +60,10 @@ export default async function handler(req, res) {
       if (!Number.isInteger(seats) || seats < 1 || seats > 50) {
         return json(res, 400, { error: 'seats must be between 1 and 50' });
       }
-      const qrToken = 'midland-' + tableNo;
+      // Unguessable per-table token: a QR is a physical artefact, so the token
+      // must not be derivable from the table number (the legacy seeded tokens
+      // 'midland-NN' are still accepted on read, see below).
+      const qrToken = 't' + crypto.randomBytes(12).toString('base64url');
       try {
         const [row] = await sql`
           insert into dining_tables (restaurant_id, table_no, seats, qr_token)

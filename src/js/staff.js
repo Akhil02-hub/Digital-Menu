@@ -191,7 +191,8 @@
       if (btn.disabled) return;
       var id = btn.getAttribute('data-id');
       var act = btn.getAttribute('data-act');
-      var o = Omni.orders().filter(function (x) { return x.id === id; })[0];
+      // data-id is a string; API orders carry numeric ids — compare as strings.
+      var o = Omni.orders().filter(function (x) { return String(x.id) === String(id); })[0];
       if (!o) return;
       btn.disabled = true;
       Promise.resolve().then(function () { return Omni.setStatus(id, act); }).then(function (updated) {
